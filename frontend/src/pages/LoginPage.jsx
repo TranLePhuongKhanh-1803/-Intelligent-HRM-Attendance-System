@@ -4,8 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { FiMail, FiLock, FiEye, FiEyeOff } from 'react-icons/fi';
 
 const LoginPage = () => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [email, setEmail] = useState('demo@hrm.com');
+  const [password, setPassword] = useState('123456');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,6 +34,13 @@ const LoginPage = () => {
           <div className="login-logo-icon">🏢</div>
           <h1>HRM Attendance</h1>
           <p>Hệ thống chấm công thông minh</p>
+        </div>
+
+        <div style={{ background: 'var(--bg-card)', padding: '10px', borderRadius: '8px', marginBottom: '20px', border: '1px solid var(--border-color)', fontSize: '14px', textAlign: 'center' }}>
+          <p style={{ margin: 0, color: 'var(--text-muted)' }}>
+            💡 <strong>Tài khoản Demo dành cho Nhà tuyển dụng:</strong><br />
+            Email: demo@hrm.com | Mật khẩu: 123456
+          </p>
         </div>
 
         {error && <div className="login-error">{error}</div>}
