@@ -1,20 +1,34 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { FiCalendar, FiChevronLeft, FiChevronRight, FiPlus, FiX, FiInfo } from 'react-icons/fi';
+import { 
+  LuCalendar, 
+  LuChevronLeft, 
+  LuChevronRight, 
+  LuPlus, 
+  LuTrash2,
+  LuUsers,
+  LuSparkles
+} from 'react-icons/lu';
 import api from '../services/api';
+import { Modal } from '../components/common/Modal';
+import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
+import { LoadingState } from '../components/common/LoadingState';
 import './WorkCalendar.css';
 
 const WorkCalendar = () => {
   const { user } = useAuth();
+  const deptName = typeof user?.department === 'object' ? user?.department?.name : user?.department;
+  const isHR = user?.role === 'admin' || user?.permissions?.includes('manage_hr') || (user?.role === 'manager' && (deptName === 'HR' || deptName?.toLowerCase()?.includes('hr') || deptName?.toLowerCase()?.includes('nhân sự')));
+
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  
-  // Calendar state
   const [currentDate, setCurrentDate] = useState(new Date());
   
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, eventId: null });
+  const [submitting, setSubmitting] = useState(false);
   
   // Form state
   const [formData, setFormData] = useState({
@@ -38,11 +52,12 @@ const WorkCalendar = () => {
   const fetchEvents = async () => {
     try {
       setLoading(true);
-      const endpoint = user.role === 'admin' ? '/events/all' : '/events';
+      const endpoint = isHR ? '/events/all' : '/events';
       const res = await api.get(endpoint);
-      setEvents(res.data);
+      setEvents(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
-      console.error('Error fetching events', err);
+      console.error('Error fetching events:', err);
+      setEvents([]);
     } finally {
       setLoading(false);
     }
@@ -58,25 +73,28 @@ const WorkCalendar = () => {
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    setSubmitting(true);
     try {
       await api.post('/events', formData);
-      alert('Tạo sự kiện thành công!');
       setShowCreateModal(false);
       setFormData({ title: '', description: '', date: '', target: 'All' });
-      fetchEvents();
+      await fetchEvents();
     } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi tạo sự kiện');
+      alert(err.response?.data?.message || 'Lỗi khi tạo sự kiện');
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const handleDeleteEvent = async (id) => {
-    if (!window.confirm('Bạn có chắc chắn muốn xóa sự kiện này?')) return;
+  const executeDeleteEvent = async () => {
+    if (!deleteConfirm.eventId) return;
     try {
-      await api.delete(`/events/${id}`);
+      await api.delete(`/events/${deleteConfirm.eventId}`);
+      setDeleteConfirm({ isOpen: false, eventId: null });
       setSelectedEvent(null);
-      fetchEvents();
+      await fetchEvents();
     } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi xóa sự kiện');
+      alert(err.response?.data?.message || 'Lỗi khi xóa sự kiện');
     }
   };
 
@@ -90,8 +108,6 @@ const WorkCalendar = () => {
     
     const firstDayIndex = new Date(year, month, 1).getDay();
     const daysInMonth = getDaysInMonth(year, month);
-    
-    // To fill the grid (min 35 cells)
     const totalCells = Math.ceil((firstDayIndex + daysInMonth) / 7) * 7;
     
     const cells = [];
@@ -99,17 +115,27 @@ const WorkCalendar = () => {
 
     for (let i = 0; i < totalCells; i++) {
       if (i < firstDayIndex || i >= firstDayIndex + daysInMonth) {
-        // Empty cells for alignment
-        cells.push(<div key={`empty-${i}`} className="calendar-day empty"></div>);
+        cells.push(
+          <div 
+            key={`empty-${i}`} 
+            style={{ 
+              minHeight: '90px', 
+              background: 'rgba(255, 255, 255, 0.01)', 
+              borderRight: '1px solid var(--border-subtle)', 
+              borderBottom: '1px solid var(--border-subtle)' 
+            }}
+          />
+        );
       } else {
         const dateNum = i - firstDayIndex + 1;
-        const currentCellDate = new Date(year, month, dateNum);
         const isToday = 
           dateNum === today.getDate() && 
           month === today.getMonth() && 
           year === today.getFullYear();
 
-        // Find events on this date
+        const dayOfWeek = (i % 7);
+        const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+
         const dayEvents = events.filter(e => {
           const eDate = new Date(e.date);
           return eDate.getDate() === dateNum && 
@@ -120,23 +146,84 @@ const WorkCalendar = () => {
         cells.push(
           <div 
             key={`day-${dateNum}`} 
-            className={`calendar-day ${dayEvents.length > 0 ? 'not-empty' : ''}`}
+            style={{
+              minHeight: '90px',
+              padding: '8px',
+              borderRight: '1px solid var(--border-subtle)',
+              borderBottom: '1px solid var(--border-subtle)',
+              background: isToday ? 'rgba(37, 99, 235, 0.06)' : isWeekend ? 'rgba(255, 255, 255, 0.015)' : 'var(--bg-surface)',
+              position: 'relative',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4px'
+            }}
           >
-            <div className={`calendar-date-number ${isToday ? 'today' : ''}`}>{dateNum}</div>
-            <div className="calendar-events-list">
-              {dayEvents.map(evt => (
-                <div 
-                  key={evt._id} 
-                  className={`calendar-event-badge ${evt.target === 'All' ? 'event-target-all' : 'event-target-dept'}`}
-                  onClick={() => setSelectedEvent(evt)}
-                >
-                  <div className="calendar-status-dot" style={{
-                    width: 6, height: 6, borderRadius: '50%', 
-                    background: evt.target === 'All' ? '#3b82f6' : '#a21caf'
-                  }}></div>
-                  {evt.title}
-                </div>
-              ))}
+            {/* Day Number Header */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span 
+                style={{
+                  fontSize: '12px',
+                  fontWeight: isToday ? 700 : 500,
+                  color: isToday ? '#ffffff' : isWeekend ? 'var(--text-muted)' : 'var(--text-primary)',
+                  background: isToday ? 'var(--brand-primary)' : 'transparent',
+                  borderRadius: isToday ? '4px' : '0',
+                  padding: isToday ? '1px 6px' : '0',
+                  fontVariantNumeric: 'tabular-nums'
+                }}
+              >
+                {dateNum}
+              </span>
+              {isToday && (
+                <span style={{ fontSize: '10px', color: 'var(--brand-primary)', fontWeight: 600, textTransform: 'uppercase' }}>
+                  Hôm nay
+                </span>
+              )}
+            </div>
+
+            {/* Event List in Cell */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', marginTop: '2px', overflow: 'hidden' }}>
+              {dayEvents.map(evt => {
+                const isAll = evt.target === 'All';
+                return (
+                  <button 
+                    key={evt._id} 
+                    type="button"
+                    onClick={() => setSelectedEvent(evt)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '3px 6px',
+                      borderRadius: '4px',
+                      background: isAll ? 'rgba(37, 99, 235, 0.12)' : 'rgba(168, 85, 247, 0.12)',
+                      border: `1px solid ${isAll ? 'rgba(37, 99, 235, 0.25)' : 'rgba(168, 85, 247, 0.25)'}`,
+                      color: isAll ? '#38bdf8' : '#c084fc',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      width: '100%'
+                    }}
+                    title={evt.title}
+                  >
+                    <span 
+                      style={{ 
+                        width: '5px', 
+                        height: '5px', 
+                        borderRadius: '50%', 
+                        background: isAll ? 'var(--brand-primary)' : '#c084fc', 
+                        flexShrink: 0 
+                      }} 
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {evt.title}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         );
@@ -147,167 +234,345 @@ const WorkCalendar = () => {
   };
 
   const formatDateString = (dateStr) => {
-    if (!dateStr) return '';
+    if (!dateStr) return '—';
     const d = new Date(dateStr);
     return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
   };
 
+  const currentMonthEvents = events.filter(e => {
+    const d = new Date(e.date);
+    return d.getMonth() === currentDate.getMonth() && d.getFullYear() === currentDate.getFullYear();
+  });
+
   return (
-    <div className="page-container" style={{maxWidth: 1200, margin: '0 auto'}}>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="page-container" style={{ padding: '20px 24px', width: '100%' }}>
+      {/* 1. Header */}
+      <div 
+        style={{ 
+          display: 'flex', 
+          justifyContent: 'space-between', 
+          alignItems: 'center', 
+          flexWrap: 'wrap', 
+          gap: '12px',
+          marginBottom: '16px'
+        }}
+      >
         <div>
-          <h2><FiCalendar /> Lịch Làm Việc</h2>
-          <p>Xem các sự kiện và thông báo quan trọng của công ty.</p>
+          <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <LuCalendar style={{ color: 'var(--brand-primary)' }} />
+            Lịch Làm Việc & Sự Kiện Doanh Nghiệp
+          </h1>
+          <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
+            Theo dõi sự kiện nội bộ, lịch làm việc và hoạt động của doanh nghiệp
+          </p>
         </div>
-        {user.role === 'admin' && (
-          <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
-            <FiPlus /> Tạo Sự Kiện
+
+        {isHR && (
+          <button 
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowCreateModal(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', fontSize: '13px' }}
+          >
+            <LuPlus size={16} />
+            <span>Tạo sự kiện mới</span>
           </button>
         )}
       </div>
 
-      <div className="calendar-container">
-        <div className="calendar-header">
-          <div className="calendar-title-group">
-            <h2>{MONTH_NAMES[currentDate.getMonth()]} {currentDate.getFullYear()}</h2>
-            <p>Hiển thị các sự kiện dành cho: <strong style={{color: '#3b82f6'}}>{user.role === 'admin' ? 'Tất cả (Admin View)' : (user.department || 'Tôi')}</strong></p>
+      {/* 2. Operational 1-Line Stat Strip */}
+      <div 
+        style={{ 
+          display: 'grid', 
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', 
+          gap: '12px',
+          background: 'var(--bg-surface)', 
+          border: '1px solid var(--border-subtle)', 
+          borderRadius: '8px', 
+          padding: '12px 16px',
+          marginBottom: '16px'
+        }}
+      >
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+            Sự kiện trong tháng
           </div>
-          <div className="calendar-nav">
-            <button className="calendar-nav-btn" onClick={handlePrevMonth}><FiChevronLeft size={20}/></button>
-            <div className="calendar-month-label">
-              Tháng {currentDate.getMonth() + 1} / {currentDate.getFullYear()}
-            </div>
-            <button className="calendar-nav-btn" onClick={handleNextMonth}><FiChevronRight size={20}/></button>
+          <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+            {currentMonthEvents.length}
           </div>
         </div>
 
-        <div className="calendar-grid">
-          <div className="calendar-weekdays">
-            {WEEK_DAYS.map(day => (
-              <div key={day} className="calendar-weekday">{day}</div>
-            ))}
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+            Toàn công ty (All)
           </div>
-          {loading ? (
-            <div style={{padding: 60, textAlign: 'center'}}><div className="spinner"></div></div>
-          ) : (
-            <div className="calendar-days">
-              {renderCalendarDays()}
-            </div>
-          )}
+          <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--brand-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+            {currentMonthEvents.filter(e => e.target === 'All').length}
+          </div>
+        </div>
+
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+            Sự kiện phòng ban
+          </div>
+          <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-info-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+            {currentMonthEvents.filter(e => e.target !== 'All').length}
+          </div>
+        </div>
+
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+            Phạm vi hiển thị
+          </div>
+          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginTop: '4px' }}>
+            {isHR ? 'Toàn công ty' : (deptName ? `Phòng ${deptName}` : 'Cá nhân')}
+          </div>
         </div>
       </div>
 
-      {/* CREATE EVENT MODAL */}
-      {showCreateModal && (
-        <div className="modal-overlay" onClick={() => setShowCreateModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-            <div className="modal-header">
-              <h3 className="modal-title">Tạo sự kiện mới</h3>
-              <button className="btn-icon" onClick={() => setShowCreateModal(false)}><FiX /></button>
-            </div>
-            <form onSubmit={handleCreateSubmit}>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Tiêu đề sự kiện</label>
-                <input 
-                  type="text" 
-                  className="form-input" 
-                  required 
-                  placeholder="Ví dụ: Họp toàn công ty tháng..."
-                  value={formData.title}
-                  onChange={(e) => setFormData({...formData, title: e.target.value})}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Ngày diễn ra</label>
-                <input 
-                  type="date" 
-                  className="form-input" 
-                  required 
-                  value={formData.date}
-                  onChange={(e) => setFormData({...formData, date: e.target.value})}
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Đối tượng tham gia</label>
-                <select 
-                  className="form-input" 
-                  value={formData.target}
-                  onChange={(e) => setFormData({...formData, target: e.target.value})}
-                >
-                  <option value="All">Toàn công ty</option>
-                  <option value="IT">IT</option>
-                  <option value="HR">HR</option>
-                  <option value="Accounting">Accounting</option>
-                </select>
-                <small style={{color: '#6b7280', display: 'block', marginTop: 4}}>Chọn 'Toàn công ty' để mọi người đều thấy.</small>
-              </div>
-              <div className="form-group" style={{ marginBottom: 24 }}>
-                <label className="form-label">Mô tả sự kiện</label>
-                <textarea 
-                  className="form-input" 
-                  rows="4" 
-                  required
-                  placeholder="Nhập nội dung chi tiết..."
-                  value={formData.description}
-                  onChange={(e) => setFormData({...formData, description: e.target.value})}
-                />
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setShowCreateModal(false)}>Hủy</button>
-                <button type="submit" className="btn btn-primary">Lưu sự kiện</button>
-              </div>
-            </form>
+      {/* 3. Compact Enterprise Calendar Container */}
+      <div 
+        style={{ 
+          background: 'var(--bg-surface)', 
+          borderRadius: '8px', 
+          border: '1px solid var(--border-subtle)',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Calendar Navigation Toolbar */}
+        <div 
+          style={{ 
+            padding: '12px 16px', 
+            borderBottom: '1px solid var(--border-subtle)', 
+            display: 'flex', 
+            justifyContent: 'space-between', 
+            alignItems: 'center',
+            background: 'rgba(255, 255, 255, 0.02)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
+              {MONTH_NAMES[currentDate.getMonth()]} {currentDate.getFullYear()}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <button 
+              type="button"
+              className="btn btn-secondary" 
+              style={{ padding: '4px 10px', height: '32px' }} 
+              onClick={handlePrevMonth}
+              title="Tháng trước"
+            >
+              <LuChevronLeft size={15} />
+            </button>
+            <button 
+              type="button"
+              className="btn btn-secondary" 
+              style={{ padding: '4px 12px', height: '32px', fontSize: '12px', fontWeight: 600 }}
+              onClick={() => setCurrentDate(new Date())}
+            >
+              Hôm nay
+            </button>
+            <button 
+              type="button"
+              className="btn btn-secondary" 
+              style={{ padding: '4px 10px', height: '32px' }} 
+              onClick={handleNextMonth}
+              title="Tháng sau"
+            >
+              <LuChevronRight size={15} />
+            </button>
           </div>
         </div>
-      )}
 
-      {/* EVENT DETAIL MODAL */}
-      {selectedEvent && (
-        <div className="modal-overlay" onClick={() => setSelectedEvent(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 450 }}>
-            <div className="modal-header">
-              <h3 className="modal-title">Chi tiết Sự kiện</h3>
-              <button className="btn-icon" onClick={() => setSelectedEvent(null)}><FiX /></button>
+        {/* Weekday Labels Header */}
+        <div 
+          style={{ 
+            display: 'grid', 
+            gridTemplateColumns: 'repeat(7, 1fr)', 
+            background: 'var(--bg-elevated)', 
+            borderBottom: '1px solid var(--border-subtle)' 
+          }}
+        >
+          {WEEK_DAYS.map(day => (
+            <div 
+              key={day} 
+              style={{ 
+                padding: '8px 4px', 
+                textAlign: 'center', 
+                fontSize: '11px', 
+                fontWeight: 600, 
+                color: 'var(--text-muted)', 
+                textTransform: 'uppercase',
+                borderRight: '1px solid var(--border-subtle)'
+              }}
+            >
+              {day}
+            </div>
+          ))}
+        </div>
+
+        {/* Calendar Day Grid */}
+        {loading ? (
+          <div style={{ padding: '32px 0' }}>
+            <LoadingState message="Đang tải sự kiện lịch..." minHeight="180px" />
+          </div>
+        ) : (
+          <div 
+            style={{ 
+              display: 'grid', 
+              gridTemplateColumns: 'repeat(7, 1fr)' 
+            }}
+          >
+            {renderCalendarDays()}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Modal: Create Event */}
+      <Modal
+        isOpen={showCreateModal}
+        onClose={() => !submitting && setShowCreateModal(false)}
+        title="Tạo Sự Kiện / Lịch Làm Việc Mới"
+        maxWidth="500px"
+      >
+        <form onSubmit={handleCreateSubmit}>
+          <div style={{ marginBottom: '14px' }}>
+            <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Tiêu đề sự kiện <span style={{ color: 'var(--status-danger-text)' }}>*</span>
+            </label>
+            <input 
+              type="text" 
+              className="form-input" 
+              required 
+              placeholder="VD: Họp tổng kết quý, Team building..."
+              value={formData.title}
+              onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Ngày diễn ra <span style={{ color: 'var(--status-danger-text)' }}>*</span>
+              </label>
+              <input 
+                type="date" 
+                className="form-input" 
+                required 
+                value={formData.date}
+                onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Đối tượng tham gia
+              </label>
+              <select 
+                className="form-select" 
+                value={formData.target}
+                onChange={(e) => setFormData({ ...formData, target: e.target.value })}
+              >
+                <option value="All">Toàn công ty (All)</option>
+                <option value="IT">Phòng IT</option>
+                <option value="HR">Phòng HR</option>
+                <option value="Accounting">Phòng Kế toán</option>
+                <option value="Marketing">Phòng Marketing</option>
+              </select>
+            </div>
+          </div>
+
+          <div style={{ marginBottom: '18px' }}>
+            <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Nội dung mô tả chi tiết
+            </label>
+            <textarea 
+              className="form-input" 
+              rows={3}
+              placeholder="Ghi rõ thời gian, địa điểm hoặc link tham dự..."
+              value={formData.description}
+              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button 
+              type="button" 
+              className="btn btn-secondary" 
+              onClick={() => setShowCreateModal(false)}
+              disabled={submitting}
+              style={{ fontSize: '13px' }}
+            >
+              Hủy bỏ
+            </button>
+            <button 
+              type="submit" 
+              className="btn btn-primary"
+              disabled={submitting}
+              style={{ fontSize: '13px' }}
+            >
+              {submitting ? 'Đang tạo...' : 'Tạo sự kiện'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* 5. Modal: View Event Detail */}
+      <Modal
+        isOpen={Boolean(selectedEvent)}
+        onClose={() => setSelectedEvent(null)}
+        title="Chi tiết sự kiện"
+        maxWidth="480px"
+      >
+        {selectedEvent && (
+          <div>
+            <h3 style={{ margin: '0 0 8px', color: 'var(--text-primary)', fontSize: '16px', fontWeight: 600 }}>
+              {selectedEvent.title}
+            </h3>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '14px' }}>
+              📅 Ngày: <strong style={{ color: 'var(--brand-primary)', fontVariantNumeric: 'tabular-nums' }}>{formatDateString(selectedEvent.date)}</strong> • Đối tượng: <strong style={{ color: 'var(--text-primary)' }}>{selectedEvent.target === 'All' ? 'Toàn công ty' : selectedEvent.target}</strong>
             </div>
             
-            <div className="event-modal-content">
-              <h4 style={{fontSize: 20, color: '#111827', marginBottom: 16}}>{selectedEvent.title}</h4>
-              
-              <div className="event-detail-row">
-                <div className="event-detail-label">Ngày diễn ra:</div>
-                <div className="event-detail-value">{formatDateString(selectedEvent.date)}</div>
-              </div>
-              
-              <div className="event-detail-row">
-                <div className="event-detail-label">Đối tượng:</div>
-                <div className="event-detail-value">
-                  {selectedEvent.target === 'All' ? (
-                    <span className="badge badge-success">Toàn công ty</span>
-                  ) : (
-                    <span className="badge badge-warning">Phòng {selectedEvent.target}</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="event-detail-row">
-                <div className="event-detail-label">Tạo bởi:</div>
-                <div className="event-detail-value">{selectedEvent.createdBy?.name || 'Admin'}</div>
-              </div>
-
-              <div className="event-detail-desc">
-                {selectedEvent.description}
-              </div>
+            <div style={{ background: 'var(--bg-canvas)', padding: '12px 14px', borderRadius: '6px', border: '1px solid var(--border-subtle)', marginBottom: '18px', minHeight: '60px', color: 'var(--text-secondary)', fontSize: '13px', lineHeight: '1.5' }}>
+              {selectedEvent.description || 'Không có mô tả chi tiết.'}
             </div>
 
-            <div className="modal-footer" style={{display: 'flex', justifyContent: user.role === 'admin' ? 'space-between' : 'flex-end'}}>
-              {user.role === 'admin' && (
-                <button className="btn btn-danger" onClick={() => handleDeleteEvent(selectedEvent._id)}>Xóa sự kiện</button>
+            <div style={{ display: 'flex', justifyContent: isHR ? 'space-between' : 'flex-end', alignItems: 'center' }}>
+              {isHR && (
+                <button 
+                  type="button" 
+                  className="btn btn-danger"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px' }}
+                  onClick={() => setDeleteConfirm({ isOpen: true, eventId: selectedEvent._id })}
+                >
+                  <LuTrash2 size={14} />
+                  <span>Xóa sự kiện</span>
+                </button>
               )}
-              <button className="btn btn-primary" onClick={() => setSelectedEvent(null)}>Đóng</button>
+              <button 
+                type="button" 
+                className="btn btn-secondary" 
+                onClick={() => setSelectedEvent(null)}
+                style={{ fontSize: '13px' }}
+              >
+                Đóng
+              </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
+
+      {/* 6. Confirmation Dialog for Delete Event */}
+      <ConfirmationDialog
+        isOpen={deleteConfirm.isOpen}
+        onClose={() => setDeleteConfirm({ isOpen: false, eventId: null })}
+        onConfirm={executeDeleteEvent}
+        title="Xác nhận xóa sự kiện"
+        message="Bạn có chắc chắn muốn xóa sự kiện này khỏi lịch làm việc của công ty?"
+        confirmText="Xóa sự kiện"
+        confirmTone="danger"
+      />
     </div>
   );
 };
