@@ -1,32 +1,68 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { FiCalendar, FiCheck, FiX, FiInfo, FiPlus, FiSend } from 'react-icons/fi';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import { 
+  LuCalendar, 
+  LuCheck, 
+  LuX, 
+  LuPlus, 
+  LuSend, 
+  LuClock, 
+  LuFileText, 
+  LuShieldAlert, 
+  LuSearch, 
+  LuShieldCheck,
+  LuLayers
+} from 'react-icons/lu';
+import { 
+  BarChart, 
+  Bar, 
+  XAxis, 
+  YAxis, 
+  Tooltip, 
+  ResponsiveContainer, 
+  PieChart, 
+  Pie, 
+  Cell 
+} from 'recharts';
 import api from '../services/api';
-import './LeaveManagement.css';
+import { DataTable } from '../components/common/DataTable';
+import { StatusBadge } from '../components/common/StatusBadge';
+import { Modal } from '../components/common/Modal';
+import { ConfirmationDialog } from '../components/common/ConfirmationDialog';
+import { LoadingState } from '../components/common/LoadingState';
 
-const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
+const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'];
 
 const LeaveManagement = () => {
   const { user } = useAuth();
   const [leaves, setLeaves] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState('ALL');
 
-  // Form states for employee
+  // Employee quota & form states
   const [stats, setStats] = useState({ total: 15, used: 0, remaining: 15, pending: 0 });
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createSubmitting, setCreateSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     startDate: '',
     endDate: '',
-    leaveType: 'Nghỉ phép năm',
+    leaveType: 'Annual Leave',
     isPaid: true,
     reason: '',
   });
 
-  // Modal states for manager
+  // Review Modal states (Admin & Manager)
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [selectedLeave, setSelectedLeave] = useState(null);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+  // Confirmation dialogs
+  const [confirmCancelDialog, setConfirmCancelDialog] = useState({ isOpen: false, leaveId: null });
+  const [confirmReviewDialog, setConfirmReviewDialog] = useState({ isOpen: false, action: null });
 
   useEffect(() => {
     fetchLeaves();
@@ -35,7 +71,8 @@ const LeaveManagement = () => {
   const fetchLeaves = async () => {
     try {
       setLoading(true);
-      let endpoint = '/leaves'; // admin by default
+      setError('');
+      let endpoint = '/leaves';
       if (user.role === 'employee') {
         endpoint = '/leaves/my';
       } else if (user.role === 'manager') {
@@ -47,10 +84,10 @@ const LeaveManagement = () => {
         setLeaves(res.data.leaves || []);
         if (res.data.stats) setStats(res.data.stats);
       } else {
-        setLeaves(res.data);
+        setLeaves(res.data || []);
       }
     } catch (err) {
-      setError('Không thể tải dữ liệu nghỉ phép');
+      setError(err.response?.data?.message || 'Không thể tải dữ liệu nghỉ phép');
     } finally {
       setLoading(false);
     }
@@ -58,53 +95,87 @@ const LeaveManagement = () => {
 
   const handleCreateLeave = async (e) => {
     e.preventDefault();
+    setCreateSubmitting(true);
     try {
-      await api.post('/leaves/my', formData);
-      alert('Tạo đơn xin nghỉ phép thành công!');
-      setFormData({ startDate: '', endDate: '', leaveType: 'Nghỉ phép năm', isPaid: true, reason: '' });
-      fetchLeaves();
+      await api.post('/leaves', formData);
+      setFormData({ startDate: '', endDate: '', leaveType: 'Annual Leave', isPaid: true, reason: '' });
+      setShowCreateModal(false);
+      await fetchLeaves();
     } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi tạo đơn xin nghỉ phép');
+      alert(err.response?.data?.message || 'Lỗi khi gửi đơn xin nghỉ phép');
+    } finally {
+      setCreateSubmitting(false);
     }
   };
 
-  const handleReviewLeave = async (status) => {
+  const handleConfirmCancel = async () => {
+    if (!confirmCancelDialog.leaveId) return;
+    try {
+      await api.put(`/leaves/${confirmCancelDialog.leaveId}/cancel`);
+      setConfirmCancelDialog({ isOpen: false, leaveId: null });
+      await fetchLeaves();
+    } catch (err) {
+      alert(err.response?.data?.message || 'Lỗi khi hủy đơn nghỉ phép');
+    }
+  };
+
+  const executeReviewAction = async (status) => {
     if (!selectedLeave) return;
+    setReviewSubmitting(true);
     try {
       await api.put(`/leaves/${selectedLeave._id}/status`, {
         status,
         comment: reviewComment
       });
-      alert(`Đã ${status === 'approved' ? 'duyệt' : 'từ chối'} đơn nghỉ phép`);
       setShowReviewModal(false);
       setSelectedLeave(null);
       setReviewComment('');
-      fetchLeaves();
+      setConfirmReviewDialog({ isOpen: false, action: null });
+      await fetchLeaves();
     } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi xử lý đơn nghỉ phép');
+      alert(err.response?.data?.message || 'Lỗi khi xử lý đơn nghỉ phép');
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const formatLeaveTypeName = (type) => {
+    switch (type) {
+      case 'Annual Leave': return 'Nghỉ phép năm';
+      case 'Sick Leave': return 'Nghỉ ốm';
+      case 'Unpaid Leave': return 'Nghỉ không lương';
+      case 'Late/Early Permission': return 'Xin đi trễ / Về sớm';
+      case 'Other': return 'Khác';
+      default: return type || 'Nghỉ phép';
     }
   };
 
   const formatDate = (dateStr) => {
-    if (!dateStr) return '';
+    if (!dateStr) return '—';
     const d = new Date(dateStr);
     return `${d.getDate().toString().padStart(2, '0')}/${(d.getMonth() + 1).toString().padStart(2, '0')}/${d.getFullYear()}`;
   };
 
-  const renderStatusDot = (status) => {
-    switch(status) {
-      case 'approved': return <span className="leave-status status-approved"><div className="leave-status-dot"></div>Đã duyệt</span>;
-      case 'rejected': return <span className="leave-status status-rejected"><div className="leave-status-dot"></div>Từ chối</span>;
-      default: return <span className="leave-status status-pending"><div className="leave-status-dot"></div>Đang chờ</span>;
-    }
-  };
+  // Filtered leaves
+  const filteredLeaves = useMemo(() => {
+    return leaves.filter((item) => {
+      const matchSearch = 
+        !searchTerm ||
+        (item.user?.name && item.user.name.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (item.reason && item.reason.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (item.department && item.department.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchStatus = statusFilter === 'ALL' || item.status === statusFilter;
+      const matchType = typeFilter === 'ALL' || item.leaveType === typeFilter;
+      return matchSearch && matchStatus && matchType;
+    });
+  }, [leaves, searchTerm, statusFilter, typeFilter]);
 
-  // Data mapping for charts
+  // Analytics
   const departmentData = useMemo(() => {
     if (!leaves || leaves.length === 0) return [];
     const counts = {};
     leaves.forEach(l => {
-      const dep = l.department || 'Khác';
+      const dep = l.department || 'Chưa phân bổ';
       counts[dep] = (counts[dep] || 0) + 1;
     });
     return Object.keys(counts).map(key => ({ name: key, count: counts[key] }));
@@ -114,440 +185,603 @@ const LeaveManagement = () => {
     if (!leaves || leaves.length === 0) return [];
     const counts = {};
     leaves.forEach(l => {
-      const type = l.leaveType || 'Nghỉ phép năm';
+      const type = formatLeaveTypeName(l.leaveType);
       counts[type] = (counts[type] || 0) + 1;
     });
     return Object.keys(counts).map(key => ({ name: key, value: counts[key] }));
   }, [leaves]);
 
-  const statusData = useMemo(() => {
-    if (!leaves || leaves.length === 0) return [];
-    const counts = { 'Chờ duyệt': 0, 'Đã duyệt': 0, 'Từ chối': 0 };
-    leaves.forEach(l => {
-      if (l.status === 'approved') counts['Đã duyệt']++;
-      else if (l.status === 'rejected') counts['Từ chối']++;
-      else counts['Chờ duyệt']++;
-    });
-    return Object.keys(counts).map(key => ({ name: key, value: counts[key] })).filter(k => k.value > 0);
+  const statusCounts = useMemo(() => {
+    const total = leaves.length;
+    const pending = leaves.filter(l => l.status === 'pending').length;
+    const approved = leaves.filter(l => l.status === 'approved').length;
+    const rejected = leaves.filter(l => l.status === 'rejected').length;
+    return { total, pending, approved, rejected };
   }, [leaves]);
 
-  if (loading) {
-    return <div className="loading-spinner"><div className="spinner"></div></div>;
+  const columns = [
+    ...(user.role !== 'employee' ? [{
+      header: 'Nhân viên',
+      key: 'employee',
+      render: (row) => (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <strong style={{ color: 'var(--text-primary)', fontSize: '13px' }}>{row.user?.name || 'Nhân viên'}</strong>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{row.department || 'Phòng ban'}</span>
+        </div>
+      )
+    }] : []),
+    {
+      header: 'Loại nghỉ',
+      key: 'leaveType',
+      render: (row) => (
+        <div>
+          <strong style={{ color: 'var(--text-primary)', fontSize: '13px' }}>
+            {formatLeaveTypeName(row.leaveType)}
+          </strong>
+          <div style={{ fontSize: '11px', marginTop: '2px' }}>
+            <span 
+              style={{
+                color: row.isPaid ? 'var(--status-success-text)' : 'var(--status-danger-text)',
+                fontWeight: 600
+              }}
+            >
+              {row.isPaid ? '● Hưởng lương' : '○ Không lương'}
+            </span>
+          </div>
+        </div>
+      )
+    },
+    {
+      header: 'Thời gian nghỉ',
+      key: 'dates',
+      render: (row) => (
+        <div style={{ fontSize: '13px' }}>
+          <div style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <strong>{formatDate(row.startDate)}</strong> ➔ <strong>{formatDate(row.endDate)}</strong>
+          </div>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+            Tổng số: <strong style={{ color: 'var(--brand-primary)', fontVariantNumeric: 'tabular-nums' }}>{row.totalDays || 0} ngày</strong>
+          </span>
+        </div>
+      )
+    },
+    {
+      header: 'Lý do & Phản hồi',
+      key: 'reason',
+      render: (row) => (
+        <div style={{ maxWidth: '280px', fontSize: '13px', color: 'var(--text-secondary)' }}>
+          <div style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={row.reason}>
+            {row.reason || '—'}
+          </div>
+          {row.comment && (
+            <div style={{ fontSize: '11px', color: 'var(--brand-primary)', marginTop: '2px', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }} title={row.comment}>
+              Phản hồi: {row.comment}
+            </div>
+          )}
+        </div>
+      )
+    },
+    {
+      header: 'Trạng thái',
+      key: 'status',
+      render: (row) => <StatusBadge status={row.status} size="sm" />
+    },
+    {
+      header: 'Thao tác',
+      key: 'actions',
+      render: (row) => (
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          {user.role !== 'employee' && row.status === 'pending' && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '3px 10px', fontSize: '11px', height: '28px' }}
+              onClick={() => {
+                setSelectedLeave(row);
+                setReviewComment('');
+                setShowReviewModal(true);
+              }}
+            >
+              Xét duyệt
+            </button>
+          )}
+
+          {user.role === 'employee' && (row.status === 'pending' || (row.status === 'approved' && new Date(row.startDate) > new Date())) && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              style={{ padding: '3px 8px', fontSize: '11px', height: '28px' }}
+              onClick={() => setConfirmCancelDialog({ isOpen: true, leaveId: row._id })}
+            >
+              Hủy đơn
+            </button>
+          )}
+
+          {row.status !== 'pending' && user.role !== 'employee' && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '3px 8px', fontSize: '11px', height: '28px' }}
+              onClick={() => {
+                setSelectedLeave(row);
+                setShowReviewModal(true);
+              }}
+            >
+              Chi tiết
+            </button>
+          )}
+        </div>
+      )
+    }
+  ];
+
+  // Integrated Filter Toolbar (48px height)
+  const filterToolbar = (
+    <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', flex: 1 }}>
+      <div style={{ position: 'relative', minWidth: '220px', maxWidth: '320px', flex: 1 }}>
+        <LuSearch style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} size={14} />
+        <input 
+          type="text" 
+          className="form-input" 
+          placeholder="Tìm kiếm nhân viên, lý do..." 
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          style={{ paddingLeft: '32px', height: '32px', fontSize: '12px' }}
+        />
+      </div>
+
+      <select 
+        className="form-select" 
+        value={statusFilter} 
+        onChange={(e) => setStatusFilter(e.target.value)}
+        style={{ width: 'auto', minWidth: '130px', height: '32px', fontSize: '12px', padding: '4px 8px' }}
+      >
+        <option value="ALL">Tất cả trạng thái</option>
+        <option value="pending">Đang chờ duyệt</option>
+        <option value="approved">Đã duyệt</option>
+        <option value="rejected">Từ chối</option>
+        <option value="cancelled">Đã hủy</option>
+      </select>
+
+      <select 
+        className="form-select" 
+        value={typeFilter} 
+        onChange={(e) => setTypeFilter(e.target.value)}
+        style={{ width: 'auto', minWidth: '140px', height: '32px', fontSize: '12px', padding: '4px 8px' }}
+      >
+        <option value="ALL">Tất cả loại nghỉ</option>
+        <option value="Annual Leave">Phép năm</option>
+        <option value="Sick Leave">Nghỉ ốm</option>
+        <option value="Late/Early Permission">Xin đi trễ/về sớm</option>
+        <option value="Unpaid Leave">Không lương</option>
+        <option value="Other">Khác</option>
+      </select>
+    </div>
+  );
+
+  const actionButtons = user.role === 'employee' ? (
+    <button 
+      type="button"
+      className="btn btn-primary"
+      onClick={() => setShowCreateModal(true)}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '32px', padding: '4px 12px', fontSize: '12px' }}
+    >
+      <LuPlus size={14} />
+      <span>Tạo đơn nghỉ phép</span>
+    </button>
+  ) : null;
+
+  if (loading && leaves.length === 0) {
+    return <LoadingState message="Đang tải dữ liệu nghỉ phép..." />;
   }
 
-  // Admin View: Dashboard overview
-  if (user.role === 'admin') {
-    return (
-      <div className="leave-mgmt-container">
-        <div className="leave-mgmt-header">
-          <h2>Quản Lý Nghỉ Phép (Toàn bộ)</h2>
-          <p>Trang tổng hợp và phân tích dữ liệu nghỉ phép của tất cả nhân viên</p>
-        </div>
-        
-        {error && <div className="error-message" style={{marginBottom: 20}}>{error}</div>}
-
-        <div className="leave-stats-row">
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Tổng đơn</div>
-            <div className="leave-stat-value leave-stat-val-primary">{String(leaves.length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-primary" style={{width: '100%'}}></div></div>
-          </div>
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Đang chờ duyệt</div>
-            <div className="leave-stat-value leave-stat-val-neutral">{String(leaves.filter(l => l.status === 'pending').length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-pending" style={{width: '100%'}}></div></div>
-          </div>
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Đã duyệt</div>
-            <div className="leave-stat-value leave-stat-val-success">{String(leaves.filter(l => l.status === 'approved').length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-success" style={{width: '100%'}}></div></div>
-          </div>
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Từ chối</div>
-            <div className="leave-stat-value leave-stat-val-danger">{String(leaves.filter(l => l.status === 'rejected').length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-danger" style={{width: '100%'}}></div></div>
-          </div>
+  return (
+    <div className="page-container" style={{ padding: '20px 24px', width: '100%' }}>
+      {/* 1. Page Header */}
+      <div 
+        style={{ 
+          display: 'flex', 
+          justifyContent: 'space-between', 
+          alignItems: 'center', 
+          flexWrap: 'wrap', 
+          gap: '12px',
+          marginBottom: '16px'
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <LuCalendar style={{ color: 'var(--brand-primary)' }} />
+            {user.role === 'admin' ? 'Quản lý Nghỉ phép (Toàn công ty)' : user.role === 'manager' ? `Duyệt Nghỉ phép — ${user?.department?.name || 'Phòng ban'}` : 'Nghỉ phép của tôi'}
+          </h1>
+          <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
+            {user.role === 'employee' 
+              ? 'Theo dõi quỹ phép năm, nộp đơn xin nghỉ phép và nhận phê duyệt trực tuyến.' 
+              : 'Kiểm soát, thẩm định và phê duyệt các đơn xin nghỉ phép của cán bộ nhân viên.'}
+          </p>
         </div>
 
-        <div className="leave-charts-row">
-          <div className="leave-chart-card">
-            <div className="leave-chart-title">Thống kê đơn theo Phòng ban</div>
-            <div className="leave-chart-container">
+        {user.role === 'employee' && (
+          <button 
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowCreateModal(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', fontSize: '13px' }}
+          >
+            <LuPlus size={15} />
+            <span>Tạo đơn xin nghỉ</span>
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div style={{ padding: '10px 14px', background: 'var(--status-danger-bg)', border: '1px solid var(--status-danger-border)', borderRadius: '6px', color: 'var(--status-danger-text)', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
+          <LuShieldAlert size={16} />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* 2. Operational 1-Line Stat Strip */}
+      <div 
+        style={{ 
+          display: 'grid', 
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', 
+          gap: '12px',
+          background: 'var(--bg-surface)', 
+          border: '1px solid var(--border-subtle)', 
+          borderRadius: '8px', 
+          padding: '12px 16px',
+          marginBottom: '16px'
+        }}
+      >
+        {user.role === 'employee' ? (
+          <>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Tổng quỹ phép năm
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {stats.total || 15} ngày
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Phép đã sử dụng
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-warning-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {stats.used || 0} ngày
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Phép còn lại
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-success-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {stats.remaining || 0} ngày
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Đơn đang chờ duyệt
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--brand-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {stats.pending || 0} đơn
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Tổng số đơn nghỉ
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {statusCounts.total}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Chờ phê duyệt
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-warning-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {statusCounts.pending}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Đã chấp thuận
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-success-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {statusCounts.approved}
+              </div>
+            </div>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Đã từ chối
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-danger-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                {statusCounts.rejected}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 3. Compact Analytics for Manager / Admin */}
+      {user.role !== 'employee' && departmentData.length > 0 && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '16px', marginBottom: '16px' }}>
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '16px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
+              Phân bổ đơn theo phòng ban
+            </div>
+            <div style={{ width: '100%', height: '180px' }}>
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={departmentData}>
-                  <XAxis dataKey="name" fontSize={12} tickLine={false} axisLine={false} />
-                  <YAxis allowDecimals={false} fontSize={12} tickLine={false} axisLine={false} />
-                  <Tooltip cursor={{fill: '#f3f4f6'}} />
-                  <Bar dataKey="count" fill="#3b82f6" radius={[4, 4, 0, 0]} />
+                <BarChart data={departmentData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                  <XAxis dataKey="name" fontSize={11} stroke="var(--text-muted)" tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} fontSize={11} stroke="var(--text-muted)" tickLine={false} axisLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', borderRadius: 6, fontSize: '12px' }} />
+                  <Bar dataKey="count" fill="var(--brand-primary)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
-          <div className="leave-chart-card">
-            <div className="leave-chart-title">Cơ cấu Loại nghỉ phép</div>
-            <div className="leave-chart-container">
+
+          <div style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '16px' }}>
+            <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
+              Cơ cấu loại nghỉ phép
+            </div>
+            <div style={{ width: '100%', height: '180px' }}>
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={leaveTypeData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={100} label>
+                  <Pie data={leaveTypeData} dataKey="value" nameKey="name" cx="50%" cy="50%" outerRadius={65} innerRadius={35} label>
                     {leaveTypeData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip />
-                  <Legend />
+                  <Tooltip contentStyle={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)', borderRadius: 6, fontSize: '12px' }} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
           </div>
         </div>
+      )}
 
-        <div className="leave-table-col" style={{marginBottom: 40}}>
-          <div className="leave-table-header">
-            <h3 className="leave-table-title">Danh sách tất cả đơn xin nghỉ phép</h3>
-          </div>
-          <div className="leave-table-wrapper">
-            <table className="leave-table">
-              <thead>
-                <tr>
-                  <th>Nhân viên</th>
-                  <th>Phòng ban</th>
-                  <th>Loại nghỉ</th>
-                  <th>Thời gian</th>
-                  <th>Từ ngày</th>
-                  <th>Trạng thái</th>
-                  <th>Hành động</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaves.map((leave) => (
-                  <tr key={leave._id}>
-                    <td>
-                      <div style={{fontWeight: 500, color: 'var(--text-primary)'}}>{leave.user?.name}</div>
-                    </td>
-                    <td>{leave.department}</td>
-                    <td>
-                      <span className="leave-type-badge">{leave.leaveType || 'Khác'}</span>
-                      <div style={{fontSize: 11, color: leave.isPaid ? 'var(--success)' : 'var(--danger)', marginTop: 4}}>
-                        {leave.isPaid ? 'Có lương' : 'Không lương'}
-                      </div>
-                    </td>
-                    <td>{leave.days ? `${leave.days} ngày` : '--'}</td>
-                    <td>{formatDate(leave.startDate)}</td>
-                    <td>{renderStatusDot(leave.status)}</td>
-                    <td>
-                      {leave.status === 'pending' ? (
-                        <button 
-                          className="leave-type-badge" 
-                          style={{cursor: 'pointer', border: 'none', background: '#3b82f6', color: '#fff'}}
-                          onClick={() => { setSelectedLeave(leave); setShowReviewModal(true); }}
-                        >
-                          Xử lý
-                        </button>
-                      ) : (
-                        <span style={{fontSize: 12, color: 'var(--text-muted)'}}>--</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-                {leaves.length === 0 && (
-                  <tr>
-                    <td colSpan="7" style={{textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0'}}>Không có dữ liệu</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {/* 4. Dense Data Table */}
+      <DataTable 
+        columns={columns}
+        data={filteredLeaves}
+        loading={loading}
+        filters={filterToolbar}
+        actions={actionButtons}
+        emptyTitle="Không có dữ liệu đơn nghỉ phép"
+        emptyDescription="Không có bản ghi đơn nghỉ phép nào phù hợp với bộ lọc hiện tại."
+      />
 
-        {/* Admin Review Modal */}
-        {showReviewModal && selectedLeave && (
-          <div className="modal-overlay" onClick={() => setShowReviewModal(false)}>
-            <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-              <div className="modal-header">
-                <h3 className="modal-title">Xử lý đơn nghỉ phép</h3>
-                <button className="btn-icon" onClick={() => setShowReviewModal(false)}><FiX /></button>
-              </div>
-              <div style={{ marginBottom: 16 }}>
-                <p><strong>Nhân viên:</strong> {selectedLeave.user?.name}</p>
-                <p><strong>Phòng ban:</strong> {selectedLeave.department}</p>
-                <p><strong>Loại nghỉ:</strong> {selectedLeave.leaveType} ({selectedLeave.isPaid ? 'Có lương' : 'Không lương'}) - {selectedLeave.days} ngày</p>
-                <p><strong>Từ ngày:</strong> {formatDate(selectedLeave.startDate)} - <strong>Đến:</strong> {formatDate(selectedLeave.endDate)}</p>
-                <p style={{marginTop: 8, padding: 12, background: 'var(--bg-input)', borderRadius: 8}}><strong>Lý do:</strong> {selectedLeave.reason}</p>
-              </div>
-              <div style={{ marginBottom: 24 }}>
-                <label className="leave-label">Ghi chú / Phản hồi (Tùy chọn)</label>
-                <textarea 
-                  className="leave-textarea"
-                  value={reviewComment}
-                  onChange={(e) => setReviewComment(e.target.value)}
-                  placeholder="Nhập lý do từ chối hoặc lời dặn..."
-                />
-              </div>
-              <div className="modal-footer" style={{display: 'flex', gap: 12, justifyContent: 'flex-end'}}>
-                <button type="button" className="leave-btn-submit" style={{width: 'auto', padding: '8px 16px', background: '#ef4444'}} onClick={() => handleReviewLeave('rejected')}>Từ chối</button>
-                <button type="button" className="leave-btn-submit" style={{width: 'auto', padding: '8px 16px', background: '#22c55e'}} onClick={() => handleReviewLeave('approved')}>Duyệt</button>
-              </div>
+      {/* 5. Modal: Employee Create Leave */}
+      <Modal
+        isOpen={showCreateModal}
+        onClose={() => !createSubmitting && setShowCreateModal(false)}
+        title="Tạo Đơn Xin Nghỉ Phép Mới"
+        maxWidth="540px"
+      >
+        <form onSubmit={handleCreateLeave}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Ngày bắt đầu <span style={{ color: 'var(--status-danger-text)' }}>*</span>
+              </label>
+              <input 
+                type="date" 
+                className="form-input" 
+                required 
+                value={formData.startDate} 
+                onChange={(e) => setFormData({ ...formData, startDate: e.target.value })} 
+              />
+            </div>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Ngày kết thúc <span style={{ color: 'var(--status-danger-text)' }}>*</span>
+              </label>
+              <input 
+                type="date" 
+                className="form-input" 
+                required 
+                value={formData.endDate} 
+                onChange={(e) => setFormData({ ...formData, endDate: e.target.value })} 
+              />
             </div>
           </div>
-        )}
-      </div>
-    );
-  }
 
-  // Manager View
-  if (user.role === 'manager') {
-    return (
-      <div className="leave-mgmt-container">
-        <div className="leave-mgmt-header">
-          <h2>Đơn Nghỉ phép Phòng: {user.department}</h2>
-          <p>Xem xét và duyệt đơn nghỉ phép của nhân viên trong phòng</p>
-        </div>
-
-        {error && <div className="error-message" style={{marginBottom: 20}}>{error}</div>}
-
-        <div className="leave-stats-row">
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Đơn trong phòng</div>
-            <div className="leave-stat-value leave-stat-val-primary">{String(leaves.length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-primary" style={{width: '100%'}}></div></div>
-          </div>
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Đang chờ xử lý</div>
-            <div className="leave-stat-value leave-stat-val-warning">{String(leaves.filter(l => l.status === 'pending').length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-warning" style={{width: '100%'}}></div></div>
-          </div>
-          <div className="leave-stat-card">
-            <div className="leave-stat-title">Đã duyệt</div>
-            <div className="leave-stat-value leave-stat-val-success">{String(leaves.filter(l => l.status === 'approved').length).padStart(2, '0')}</div>
-            <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-success" style={{width: '100%'}}></div></div>
-          </div>
-        </div>
-
-        <div className="leave-charts-row">
-          <div className="leave-chart-card">
-            <div className="leave-chart-title">Tỷ lệ Trạng thái duyệt đơn</div>
-            <div className="leave-chart-container">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={statusData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={60} outerRadius={100} label>
-                    {statusData.map((entry, index) => {
-                      let color = '#6b7280';
-                      if (entry.name === 'Đã duyệt') color = '#22c55e';
-                      if (entry.name === 'Từ chối') color = '#ef4444';
-                      return <Cell key={`cell-${index}`} fill={color} />;
-                    })}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Loại nghỉ phép
+              </label>
+              <select 
+                className="form-select" 
+                value={formData.leaveType} 
+                onChange={(e) => setFormData({ ...formData, leaveType: e.target.value })}
+              >
+                <option value="Annual Leave">Nghỉ phép năm (Annual Leave)</option>
+                <option value="Sick Leave">Nghỉ ốm (Sick Leave)</option>
+                <option value="Late/Early Permission">Xin đi trễ / Về sớm</option>
+                <option value="Unpaid Leave">Nghỉ không lương (Unpaid Leave)</option>
+                <option value="Other">Khác (Other)</option>
+              </select>
+            </div>
+            <div>
+              <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                Chế độ lương
+              </label>
+              <select 
+                className="form-select" 
+                value={formData.isPaid} 
+                onChange={(e) => setFormData({ ...formData, isPaid: e.target.value === 'true' })}
+              >
+                <option value="true">Hưởng nguyên lương</option>
+                <option value="false">Không hưởng lương</option>
+              </select>
             </div>
           </div>
-          <div className="leave-chart-card" style={{flex: 2}}>
-             <div className="leave-chart-title">Lịch Sử Duyệt Đơn</div>
-             <div className="leave-table-wrapper" style={{maxHeight: 250, overflowY: 'auto'}}>
-               <table className="leave-table">
-                 <thead>
-                   <tr>
-                     <th>Nhân viên</th>
-                     <th>Loại nghỉ</th>
-                     <th>Thời gian</th>
-                     <th>Trạng thái</th>
-                     <th>Hành động</th>
-                   </tr>
-                 </thead>
-                 <tbody>
-                   {leaves.map((leave) => (
-                     <tr key={leave._id}>
-                       <td style={{fontWeight: 500}}>{leave.user?.name}</td>
-                       <td>
-                         <span className="leave-type-badge">{leave.leaveType || 'Khác'}</span>
-                         <div style={{fontSize: 11, color: leave.isPaid ? 'var(--success)' : 'var(--danger)', marginTop: 4}}>
-                           {leave.isPaid ? 'Có lương' : 'Không lương'}
-                         </div>
-                       </td>
-                       <td>{leave.days ? `${leave.days} ngày` : '--'}</td>
-                       <td>{renderStatusDot(leave.status)}</td>
-                       <td>
-                         {leave.status === 'pending' ? (
-                           <button 
-                             className="leave-type-badge" 
-                             style={{cursor: 'pointer', border: 'none', background: '#3b82f6', color: '#fff'}}
-                             onClick={() => { setSelectedLeave(leave); setShowReviewModal(true); }}
-                           >
-                             Xử lý
-                           </button>
-                         ) : (
-                           <span style={{fontSize: 12, color: '#9ca3af'}}>--</span>
-                         )}
-                       </td>
-                     </tr>
-                   ))}
-                   {leaves.length === 0 && (
-                     <tr>
-                       <td colSpan="5" style={{textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0'}}>Chưa có dữ liệu</td>
-                     </tr>
-                   )}
-                 </tbody>
-               </table>
-             </div>
+
+          {formData.leaveType === 'Late/Early Permission' && (
+            <div style={{ padding: '8px 12px', background: 'var(--status-info-bg)', border: '1px solid var(--status-info-border)', borderRadius: '6px', fontSize: '12px', color: 'var(--brand-primary)', marginBottom: '14px' }}>
+              ℹ️ <strong>Chính sách Đi trễ / Về sớm:</strong> Không trừ vào quỹ phép năm, làm căn cứ miễn trừ lỗi chuyên cần khi được duyệt.
+            </div>
+          )}
+
+          <div style={{ marginBottom: '18px' }}>
+            <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+              Lý do chi tiết <span style={{ color: 'var(--status-danger-text)' }}>*</span>
+            </label>
+            <textarea 
+              className="form-input" 
+              rows={3}
+              required 
+              placeholder="Nhập chi tiết lý do và kế hoạch bàn giao công việc..." 
+              value={formData.reason} 
+              onChange={(e) => setFormData({ ...formData, reason: e.target.value })}
+            />
           </div>
-        </div>
 
-        {/* Manager Review Modal */}
-        {showReviewModal && selectedLeave && (
-          <div className="modal-overlay" onClick={() => setShowReviewModal(false)}>
-            <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-              <div className="modal-header">
-                <h3 className="modal-title">Xử lý đơn nghỉ phép</h3>
-                <button className="btn-icon" onClick={() => setShowReviewModal(false)}><FiX /></button>
-              </div>
-              <div style={{ marginBottom: 16 }}>
-                <p><strong>Nhân viên:</strong> {selectedLeave.user?.name}</p>
-                <p><strong>Loại nghỉ:</strong> {selectedLeave.leaveType} ({selectedLeave.isPaid ? 'Có lương' : 'Không lương'}) - {selectedLeave.days} ngày</p>
-                <p><strong>Từ ngày:</strong> {formatDate(selectedLeave.startDate)} - <strong>Đến:</strong> {formatDate(selectedLeave.endDate)}</p>
-                <p style={{marginTop: 8, padding: 12, background: 'var(--bg-input)', borderRadius: 8}}><strong>Lý do:</strong> {selectedLeave.reason}</p>
-              </div>
-              <div style={{ marginBottom: 24 }}>
-                <label className="leave-label">Ghi chú / Phản hồi (Tùy chọn)</label>
-                <textarea 
-                  className="leave-textarea"
-                  value={reviewComment}
-                  onChange={(e) => setReviewComment(e.target.value)}
-                  placeholder="Nhập lý do từ chối hoặc lời dặn..."
-                />
-              </div>
-              <div className="modal-footer" style={{display: 'flex', gap: 12, justifyContent: 'flex-end'}}>
-                <button type="button" className="leave-btn-submit" style={{width: 'auto', padding: '8px 16px', background: '#ef4444'}} onClick={() => handleReviewLeave('rejected')}>Từ chối</button>
-                <button type="button" className="leave-btn-submit" style={{width: 'auto', padding: '8px 16px', background: '#22c55e'}} onClick={() => handleReviewLeave('approved')}>Duyệt</button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // Employee View
-  return (
-    <div className="leave-mgmt-container">
-      <div className="leave-mgmt-header">
-        <h2>Quản Lý Nghỉ Phép</h2>
-        <p>Theo dõi quỹ phép và gửi yêu cầu nghỉ trực tuyến.</p>
-      </div>
-
-      {error && <div className="error-message" style={{marginBottom: 20}}>{error}</div>}
-
-      <div className="leave-stats-row">
-        <div className="leave-stat-card">
-          <div className="leave-stat-title">Tổng quỹ phép (năm)</div>
-          <div className="leave-stat-value leave-stat-val-primary">{String(stats.total).padStart(2, '0')}</div>
-          <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-primary" style={{width: '100%'}}></div></div>
-        </div>
-        <div className="leave-stat-card">
-          <div className="leave-stat-title">Đã sử dụng</div>
-          <div className="leave-stat-value leave-stat-val-warning">{String(stats.used).padStart(2, '0')}</div>
-          <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-warning" style={{width: `${(stats.used / stats.total) * 100}%`}}></div></div>
-        </div>
-        <div className="leave-stat-card">
-          <div className="leave-stat-title">Còn lại</div>
-          <div className="leave-stat-value leave-stat-val-primary">{String(stats.remaining).padStart(2, '0')}</div>
-          <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-primary" style={{width: `${(stats.remaining / stats.total) * 100}%`}}></div></div>
-        </div>
-        <div className="leave-stat-card">
-          <div className="leave-stat-title">Đang chờ duyệt</div>
-          <div className="leave-stat-value leave-stat-val-neutral">{String(stats.pending).padStart(2, '0')}</div>
-          <div className="leave-stat-line"><div className="leave-stat-line-inner line-bg-neutral" style={{width: '100%', background: 'transparent'}}></div></div>
-        </div>
-      </div>
-
-      <div className="leave-main-layout">
-        <div className="leave-form-col">
-          <div className="leave-form-title">
-            <FiPlus /> Tạo Đơn Nghỉ Phép
-          </div>
-          <form onSubmit={handleCreateLeave}>
-            <div className="leave-form-row">
-              <div className="leave-form-group">
-                <label className="leave-label">Ngày bắt đầu</label>
-                <input type="date" className="leave-input" required value={formData.startDate} onChange={(e) => setFormData({...formData, startDate: e.target.value})} />
-              </div>
-              <div className="leave-form-group">
-                <label className="leave-label">Ngày kết thúc</label>
-                <input type="date" className="leave-input" required value={formData.endDate} onChange={(e) => setFormData({...formData, endDate: e.target.value})} />
-              </div>
-            </div>
-            
-            <div className="leave-form-row">
-              <div className="leave-form-group">
-                <label className="leave-label">Loại nghỉ phép</label>
-                <select className="leave-select" value={formData.leaveType} onChange={(e) => setFormData({...formData, leaveType: e.target.value})}>
-                  <option value="Nghỉ phép năm">Nghỉ phép năm</option>
-                  <option value="Nghỉ việc riêng">Nghỉ việc riêng</option>
-                  <option value="Nghỉ ốm">Nghỉ ốm</option>
-                  <option value="Nghỉ không lương">Nghỉ không lương</option>
-                  <option value="Khác">Khác</option>
-                </select>
-              </div>
-              <div className="leave-form-group">
-                <label className="leave-label">Tính lương</label>
-                <select className="leave-select" value={formData.isPaid} onChange={(e) => setFormData({...formData, isPaid: e.target.value === 'true'})}>
-                  <option value="true">Có được trả lương (Sử dụng Quỹ Phép)</option>
-                  <option value="false">Không được trả lương</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="leave-form-group">
-              <label className="leave-label">Lý do nghỉ</label>
-              <textarea className="leave-textarea" required placeholder="Nhập lý do chi tiết..." value={formData.reason} onChange={(e) => setFormData({...formData, reason: e.target.value})}></textarea>
-            </div>
-
-            <button type="submit" className="leave-btn-submit">
-              <FiSend /> Gửi đơn xin nghỉ
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button 
+              type="button" 
+              className="btn btn-secondary" 
+              onClick={() => setShowCreateModal(false)}
+              disabled={createSubmitting}
+              style={{ fontSize: '13px' }}
+            >
+              Hủy bỏ
             </button>
-            <div className="leave-form-note">Thông tin sẽ được gửi trực tiếp đến quản lý trực tiếp và phòng HR.</div>
-          </form>
-        </div>
+            <button 
+              type="submit" 
+              className="btn btn-primary"
+              disabled={createSubmitting}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
+            >
+              <LuSend size={14} />
+              <span>{createSubmitting ? 'Đang gửi...' : 'Gửi đơn xin nghỉ'}</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
 
-        <div className="leave-table-col">
-          <div className="leave-table-header">
-            <h3 className="leave-table-title">Lịch Sử Đơn Gửi</h3>
+      {/* 6. Modal: Admin & Manager Review */}
+      <Modal
+        isOpen={showReviewModal}
+        onClose={() => !reviewSubmitting && setShowReviewModal(false)}
+        title="Thẩm định & Phê duyệt Đơn Nghỉ Phép"
+        maxWidth="500px"
+      >
+        {selectedLeave && (
+          <div>
+            <div style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-subtle)', padding: '14px', borderRadius: '6px', marginBottom: '16px', fontSize: '13px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Cán bộ gửi:</span>
+                <strong style={{ color: 'var(--text-primary)' }}>{selectedLeave.user?.name}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Phòng ban:</span>
+                <span>{selectedLeave.department || '—'}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Loại nghỉ:</span>
+                <span>{formatLeaveTypeName(selectedLeave.leaveType)} ({selectedLeave.isPaid ? 'Có lương' : 'Không lương'})</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <span style={{ color: 'var(--text-muted)' }}>Thời gian:</span>
+                <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{formatDate(selectedLeave.startDate)} — {formatDate(selectedLeave.endDate)} ({selectedLeave.totalDays} ngày)</strong>
+              </div>
+              <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-subtle)' }}>
+                <span style={{ color: 'var(--text-muted)', display: 'block', marginBottom: '2px', fontSize: '12px' }}>Lý do xin nghỉ:</span>
+                <p style={{ margin: 0, color: 'var(--text-primary)' }}>{selectedLeave.reason}</p>
+              </div>
+            </div>
+
+            {selectedLeave.status === 'pending' ? (
+              <>
+                <div style={{ marginBottom: '16px' }}>
+                  <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
+                    Ý kiến phê duyệt / Ghi chú phản hồi
+                  </label>
+                  <textarea 
+                    className="form-input" 
+                    rows={2}
+                    placeholder="Nhập căn cứ hoặc lời dặn dò cho nhân viên (tùy chọn)..."
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                  <button 
+                    type="button" 
+                    className="btn btn-secondary"
+                    onClick={() => setShowReviewModal(false)}
+                    disabled={reviewSubmitting}
+                    style={{ fontSize: '13px' }}
+                  >
+                    Đóng
+                  </button>
+                  <button 
+                    type="button" 
+                    className="btn btn-danger"
+                    onClick={() => setConfirmReviewDialog({ isOpen: true, action: 'rejected' })}
+                    disabled={reviewSubmitting}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
+                  >
+                    <LuX size={14} />
+                    <span>Từ chối</span>
+                  </button>
+                  <button 
+                    type="button" 
+                    className="btn btn-primary"
+                    onClick={() => setConfirmReviewDialog({ isOpen: true, action: 'approved' })}
+                    disabled={reviewSubmitting}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
+                  >
+                    <LuCheck size={14} />
+                    <span>Chấp thuận</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button type="button" className="btn btn-secondary" onClick={() => setShowReviewModal(false)} style={{ fontSize: '13px' }}>
+                  Đóng
+                </button>
+              </div>
+            )}
           </div>
-          <div className="leave-table-wrapper">
-            <table className="leave-table">
-              <thead>
-                <tr>
-                  <th>Ngày gửi</th>
-                  <th>Loại nghỉ</th>
-                  <th>Thời gian</th>
-                  <th>Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {leaves.map((leave) => (
-                  <tr key={leave._id}>
-                    <td style={{fontWeight: 500}}>{formatDate(leave.createdAt)}</td>
-                    <td>
-                      <span className="leave-type-badge">{leave.leaveType || 'Nghỉ phép năm'}</span>
-                      <div style={{fontSize: 11, color: leave.isPaid ? 'var(--success)' : 'var(--danger)', marginTop: 4}}>
-                        {leave.isPaid ? 'Có lương' : 'Không lương'}
-                      </div>
-                    </td>
-                    <td>{leave.days ? `${leave.days} ngày` : '--'}</td>
-                    <td>{renderStatusDot(leave.status)}</td>
-                  </tr>
-                ))}
-                {leaves.length === 0 && (
-                  <tr>
-                    <td colSpan="4" style={{textAlign: 'center', color: 'var(--text-muted)', padding: '32px 0'}}>Chưa có đơn xin nghỉ phép nào</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+        )}
+      </Modal>
+
+      {/* 7. Confirmation Dialog for Employee Cancel */}
+      <ConfirmationDialog
+        isOpen={confirmCancelDialog.isOpen}
+        onClose={() => setConfirmCancelDialog({ isOpen: false, leaveId: null })}
+        onConfirm={handleConfirmCancel}
+        title="Xác nhận hủy đơn xin nghỉ phép"
+        message="Bạn có chắc chắn muốn hủy đơn nghỉ phép này không? Thao tác này sẽ hoàn trả ngày phép vào quỹ phép khả dụng."
+        confirmText="Xác nhận hủy"
+        confirmTone="danger"
+      />
+
+      {/* 8. Confirmation Dialog for Review Action */}
+      <ConfirmationDialog
+        isOpen={confirmReviewDialog.isOpen}
+        onClose={() => setConfirmReviewDialog({ isOpen: false, action: null })}
+        onConfirm={() => executeReviewAction(confirmReviewDialog.action)}
+        title={confirmReviewDialog.action === 'approved' ? 'Xác nhận chấp thuận đơn nghỉ' : 'Xác nhận từ chối đơn nghỉ'}
+        message={
+          confirmReviewDialog.action === 'approved'
+            ? 'Bạn có chắc chắn muốn phê duyệt đơn xin nghỉ này? Hệ thống sẽ ghi nhận lịch nghỉ và thông báo đến nhân viên.'
+            : 'Bạn có chắc chắn muốn từ chối đơn xin nghỉ này?'
+        }
+        confirmText={confirmReviewDialog.action === 'approved' ? 'Duyệt đơn' : 'Từ chối đơn'}
+        confirmTone={confirmReviewDialog.action === 'approved' ? 'primary' : 'danger'}
+        loading={reviewSubmitting}
+      />
     </div>
   );
 };
