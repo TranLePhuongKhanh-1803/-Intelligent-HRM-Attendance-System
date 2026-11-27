@@ -22,8 +22,8 @@ const announcementSchema = new mongoose.Schema(
     },
     department: {
       type: String,
-      enum: ['All', 'IT', 'HR', 'Accounting'],
       default: 'All',
+      trim: true,
     },
     author: {
       type: mongoose.Schema.Types.ObjectId,

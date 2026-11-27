@@ -14,14 +14,34 @@ const leaveRoutes = require('./routes/leaveRoutes');
 const eventRoutes = require('./routes/eventRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
 const statsRoutes = require('./routes/statsRoutes');
+const departmentRoutes = require('./routes/departmentRoutes');
+const positionRoutes = require('./routes/positionRoutes');
+const contractRoutes = require('./routes/contractRoutes');
+const shiftRoutes = require('./routes/shiftRoutes');
+const workScheduleRoutes = require('./routes/workScheduleRoutes');
+const overtimeRoutes = require('./routes/overtimeRoutes');
+const salaryConfigRoutes = require('./routes/salaryConfigRoutes');
+const payslipRoutes = require('./routes/payslipRoutes');
+const aiRoutes = require('./routes/aiRoutes');
+const regularizationRoutes = require('./routes/regularizationRoutes');
+const rewardRoutes = require('./routes/rewardRoutes');
+const recruitmentRoutes = require('./routes/recruitmentRoutes');
 
 const app = express();
 const server = http.createServer(app);
 
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  'https://hrmsystem.online',
+  'http://hrmsystem.online',
+  ...(process.env.CLIENT_URL ? [process.env.CLIENT_URL] : []),
+];
+
 // Socket.IO setup
 const io = new Server(server, {
   cors: {
-    origin: ['http://localhost:5173', 'http://localhost:3000'],
+    origin: allowedOrigins,
     methods: ['GET', 'POST'],
   },
 });
@@ -29,9 +49,18 @@ const io = new Server(server, {
 // Make io accessible in routes
 app.set('io', io);
 
+// Security HTTP Headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
 // Middleware
 app.use(cors({
-  origin: ['http://localhost:5173', 'http://localhost:3000'],
+  origin: allowedOrigins,
   credentials: true,
 }));
 app.use(express.json({ limit: '10mb' })); // Large limit for face data
@@ -52,6 +81,18 @@ app.use('/api/events', eventRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/stats', statsRoutes);
 app.use('/api/announcements', announcementRoutes);
+app.use('/api/departments', departmentRoutes);
+app.use('/api/positions', positionRoutes);
+app.use('/api/contracts', contractRoutes);
+app.use('/api/shifts', shiftRoutes);
+app.use('/api/work-schedules', workScheduleRoutes);
+app.use('/api/overtime', overtimeRoutes);
+app.use('/api/salary-config', salaryConfigRoutes);
+app.use('/api/payslips', payslipRoutes);
+app.use('/api/ai', aiRoutes);
+app.use('/api/regularizations', regularizationRoutes);
+app.use('/api/rewards', rewardRoutes);
+app.use('/api/recruitments', recruitmentRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => {

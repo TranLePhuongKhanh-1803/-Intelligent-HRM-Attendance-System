@@ -4,22 +4,30 @@ const {
   calculateAllSalaries,
   getAllSalaries,
   getMySalaries,
-  updateSalaryStatus,
-  approveAllSalaries,
   updateSalaryBonus,
+  lockSalary,
+  lockAllSalaries,
+  publishSalary,
+  publishAllSalaries,
+  exportSalariesCsv,
 } = require('../controllers/salaryController');
 const { protect, adminOnly, adminOrManager, hasPermission, adminOrAccounting } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
-// Accounting Manager: calculate salaries & edit bonus
-router.post('/calculate', protect, hasPermission('manage_salary'), calculateSalary);
-router.post('/calculate-all', protect, hasPermission('manage_salary'), calculateAllSalaries);
-router.patch('/:id/bonus', protect, hasPermission('manage_salary'), updateSalaryBonus);
+// Export CSV / Excel
+router.get('/export', protect, adminOrAccounting, exportSalariesCsv);
 
-// Admin: approve/change status only
-router.patch('/approve-all', protect, adminOnly, approveAllSalaries);
-router.patch('/:id/status', protect, adminOnly, updateSalaryStatus);
+// Accounting Manager / Admin: calculate salaries & edit bonus
+router.post('/calculate', protect, adminOrAccounting, calculateSalary);
+router.post('/calculate-all', protect, adminOrAccounting, calculateAllSalaries);
+router.patch('/:id/bonus', protect, adminOrAccounting, updateSalaryBonus);
+
+// Accounting Manager / Admin: Lock salaries; Super Admin only: Approve & Publish final salaries
+router.post('/lock-all', protect, adminOrAccounting, lockAllSalaries);
+router.post('/:id/lock', protect, adminOrAccounting, lockSalary);
+router.post('/publish-all', protect, adminOnly, publishAllSalaries);
+router.post('/:id/publish', protect, adminOnly, publishSalary);
 
 // View: Admin and Accounting sees all
 router.get('/', protect, adminOrAccounting, getAllSalaries);

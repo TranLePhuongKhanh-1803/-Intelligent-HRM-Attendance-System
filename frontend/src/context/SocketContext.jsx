@@ -30,7 +30,10 @@ export const SocketProvider = ({ children }) => {
     newSocket.on('attendance:new', (data) => {
       if (user.role === 'manager') {
         const empDept = data.attendance?.userId?.department;
-        if (empDept && empDept !== user.department) {
+        const userDeptId = typeof user.department === 'object' ? user.department?._id : user.department;
+        const userDeptName = typeof user.department === 'object' ? user.department?.name : user.department;
+        const isHR = userDeptName === 'HR' || userDeptName?.toLowerCase()?.includes('hr') || user?.permissions?.includes('manage_hr');
+        if (!isHR && empDept && empDept !== userDeptId && empDept !== userDeptName) {
           return;
         }
       }

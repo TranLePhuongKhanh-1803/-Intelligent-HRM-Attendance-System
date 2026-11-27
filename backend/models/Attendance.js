@@ -25,8 +25,28 @@ const attendanceSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['present', 'late', 'absent'],
+    enum: ['present', 'late', 'absent', 'incomplete'],
     default: 'present',
+  },
+  shift: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Shift'
+  },
+  lateMinutes: {
+    type: Number,
+    default: 0
+  },
+  earlyLeaveMinutes: {
+    type: Number,
+    default: 0
+  },
+  workingMinutes: {
+    type: Number,
+    default: 0
+  },
+  updatedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
   },
   note: {
     type: String,
@@ -43,6 +63,32 @@ const attendanceSchema = new mongoose.Schema({
   gender: {
     type: String,
     default: null,
+  },
+  checkInLocation: {
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
+    accuracy: { type: Number, default: null },
+    distanceMeters: { type: Number, default: null },
+    isWithinGeofence: { type: Boolean, default: true },
+    locationStatus: {
+      type: String,
+      enum: ['in_range', 'remote_exempt', 'out_of_range', 'unknown'],
+      default: 'in_range',
+    },
+    officeName: { type: String, default: 'Trụ sở chính' },
+  },
+  checkOutLocation: {
+    latitude: { type: Number, default: null },
+    longitude: { type: Number, default: null },
+    accuracy: { type: Number, default: null },
+    distanceMeters: { type: Number, default: null },
+    isWithinGeofence: { type: Boolean, default: true },
+    locationStatus: {
+      type: String,
+      enum: ['in_range', 'remote_exempt', 'out_of_range', 'unknown'],
+      default: 'in_range',
+    },
+    officeName: { type: String, default: 'Trụ sở chính' },
   },
 }, {
   timestamps: true,

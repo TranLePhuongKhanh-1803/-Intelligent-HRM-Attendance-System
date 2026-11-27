@@ -1,58 +1,100 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { 
+  FiUser,
   FiMail, 
   FiPhone, 
   FiMapPin, 
   FiBriefcase, 
   FiCamera, 
   FiCheckCircle, 
-  FiDollarSign,
+  FiShield,
   FiLock,
   FiEdit,
-  FiX
+  FiX,
+  FiCreditCard,
+  FiHash,
+  FiUserCheck,
+  FiCalendar,
+  FiFileText,
+  FiAward
 } from 'react-icons/fi';
 import api from '../services/api';
 import './ProfilePage.css';
 
+const BANK_LIST = [
+  { code: 'vietcombank', name: 'Vietcombank (VCB)' },
+  { code: 'techcombank', name: 'Techcombank (TCB)' },
+  { code: 'bidv', name: 'BIDV' },
+  { code: 'vietinbank', name: 'VietinBank' },
+  { code: 'mbbank', name: 'MB Bank' },
+  { code: 'agribank', name: 'Agribank' },
+  { code: 'acb', name: 'ACB' },
+  { code: 'tpbank', name: 'TPBank' },
+  { code: 'vpbank', name: 'VPBank' },
+  { code: 'sacombank', name: 'Sacombank' },
+  { code: 'vib', name: 'VIB' },
+  { code: 'shb', name: 'SHB' }
+];
+
+const CONTRACT_TYPE_LABELS = {
+  'Probation': 'Thử việc (2 tháng)',
+  '1 Year': 'HĐLĐ 1 năm',
+  'Definite_1Y': 'HĐLĐ 1 năm',
+  '3 Years': 'HĐLĐ 3 năm',
+  'Definite_3Y': 'HĐLĐ 3 năm',
+  'Indefinite': 'Không xác định thời hạn',
+  'Freelance': 'Hợp đồng Cộng tác viên'
+};
+
 const isFilled = (value) => {
   if (value === null || value === undefined) return false;
   if (typeof value === 'string') return value.trim().length > 0;
+  if (typeof value === 'object') return Boolean(value.name || value._id || Object.keys(value).length > 0);
   return Boolean(value);
 };
 
 const PROFILE_COMPLETION_FIELDS = [
-  { key: 'name', weight: 15 },
-  { key: 'email', weight: 15 },
-  { key: 'phone', weight: 15 },
-  { key: 'address', weight: 15 },
-  { key: 'department', weight: 10 },
-  { key: 'position', weight: 10 },
-  { key: 'avatar', weight: 10 },
-  { key: 'hasFaceData', weight: 10 },
+  { key: 'name', label: 'Họ tên', weight: 15 },
+  { key: 'email', label: 'Email', weight: 15 },
+  { key: 'phone', label: 'Số điện thoại', weight: 15 },
+  { key: 'address', label: 'Địa chỉ', weight: 15 },
+  { key: 'department', label: 'Phòng ban', weight: 10 },
+  { key: 'bankName', label: 'Ngân hàng', weight: 10 },
+  { key: 'bankAccountNo', label: 'Số tài khoản', weight: 10 },
+  { key: 'hasFaceData', label: 'Sinh trắc học Face ID', weight: 10 },
 ];
 
 const calculateProfileCompletion = (user) => {
-  if (!user) return 0;
+  if (!user) return { percent: 0, missing: [] };
 
   const totalWeight = PROFILE_COMPLETION_FIELDS.reduce((sum, item) => sum + item.weight, 0);
-  if (!totalWeight) return 0;
+  let completedWeight = 0;
+  const missing = [];
 
-  const completedWeight = PROFILE_COMPLETION_FIELDS.reduce((sum, item) => {
-    if (isFilled(user[item.key])) return sum + item.weight;
-    return sum;
-  }, 0);
+  for (const item of PROFILE_COMPLETION_FIELDS) {
+    if (isFilled(user[item.key])) {
+      completedWeight += item.weight;
+    } else {
+      missing.push(item.label);
+    }
+  }
 
-  return Math.round((completedWeight / totalWeight) * 100);
+  return {
+    percent: totalWeight ? Math.round((completedWeight / totalWeight) * 100) : 0,
+    missing
+  };
 };
 
 const ProfilePage = () => {
   const { user, refreshUser } = useAuth();
-  const profileCompletion = calculateProfileCompletion(user);
+  const navigate = useNavigate();
+  const { percent: profileCompletion, missing: missingFields } = calculateProfileCompletion(user);
   
   // Update Profile Modal States
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [profileData, setProfileData] = useState({ name: '', email: '', phone: '', address: '' });
+  const [profileData, setProfileData] = useState({ name: '', email: '', phone: '', address: '', bankName: '', bankAccountNo: '', bankAccountName: '' });
   const [profileUpdating, setProfileUpdating] = useState(false);
 
   // Avatar Modal States
@@ -71,7 +113,10 @@ const ProfilePage = () => {
         name: user.name || '', 
         email: user.email || '', 
         phone: user.phone || '', 
-        address: user.address || '' 
+        address: user.address || '',
+        bankName: user.bankName || '',
+        bankAccountNo: user.bankAccountNo || '',
+        bankAccountName: user.bankAccountName || ''
       });
       setAvatarData({ avatar: user.avatar || '' });
     }
@@ -130,7 +175,7 @@ const ProfilePage = () => {
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const img = new window.Image(); /* Use global Image */
+      const img = new window.Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
         const MAX_WIDTH = 300;
@@ -153,8 +198,6 @@ const ProfilePage = () => {
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
-        
-        // nén 80% chất lượng
         const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
         setAvatarData({ avatar: dataUrl });
       };
@@ -163,8 +206,7 @@ const ProfilePage = () => {
     reader.readAsDataURL(file);
   };
 
-  // Helper formats
-  const renderEmployeeId = (employeeCode) => employeeCode || 'GEN-0000-0000';
+  const renderEmployeeId = (employeeCode) => employeeCode || 'NV260001';
 
   const formatDate = (dateStr) => {
     if (!dateStr) return 'Chưa xác định';
@@ -173,127 +215,263 @@ const ProfilePage = () => {
     return `${('0' + (d.getMonth() + 1)).slice(-2)}/${d.getFullYear()}`;
   };
 
+  const resolveDepartmentName = () => {
+    if (typeof user?.department === 'object' && user?.department?.name) {
+      return user.department.name;
+    }
+    if (typeof user?.department === 'string' && user.department.trim()) {
+      return user.department === 'IT' ? 'Phát triển phần mềm (IT)' : user.department;
+    }
+    return 'Chưa phân bổ';
+  };
+
+  const resolvePositionName = () => {
+    if (typeof user?.position === 'object' && user?.position?.name) {
+      return user.position.name;
+    }
+    if (typeof user?.position === 'string' && user.position.trim() && !/^[0-9a-fA-F]{24}$/.test(user.position)) {
+      return user.position;
+    }
+    if (user?.role === 'admin') return 'Quản Trị Hệ Thống';
+    if (user?.role === 'manager') return 'Trưởng Phòng Ban';
+    return 'Nhân Viên Chính Thức';
+  };
+
+  const resolveRoleBadge = () => {
+    if (user?.role === 'admin') return 'Super Admin';
+    if (user?.role === 'manager') return 'Quản lý (Manager)';
+    return 'Nhân viên (Employee)';
+  };
+
   if (!user) return <div className="loading-spinner"><div className="spinner"></div></div>;
 
   return (
-    <div style={{ paddingTop: '10px' }}>
-      <div className="profile-breadcrumb">
-        Hệ thống &rsaquo; <span>Thông tin cá nhân</span>
-      </div>
-
+    <div className="profile-page-wrap">
       <div className="profile-header">
-        <h2 className="profile-header-title">Hồ sơ nhân viên</h2>
-        <span className="badge badge-success" style={{ fontSize: '13px', padding: '6px 16px', letterSpacing: '0.5px' }}>
-          ĐANG HOẠT ĐỘNG
-        </span>
+        <div>
+          <div className="profile-breadcrumb">
+            Hệ thống &rsaquo; <span>Hồ sơ nhân sự cá nhân</span>
+          </div>
+          <h2 className="profile-header-title">Hồ sơ nhân viên</h2>
+        </div>
+        <div className="profile-header-badges">
+          <span className="badge badge-success" style={{ fontSize: '12px', padding: '6px 14px', letterSpacing: '0.4px' }}>
+            ● ĐANG HOẠT ĐỘNG
+          </span>
+        </div>
       </div>
 
-      <div className="profile-page-container">
-        {/* Support Widget */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-          {/* Main Card acts as the primary profile display */}
+      <div className="profile-main-card">
+        {/* Left Column - Avatar & Core Identity */}
+        <div className="profile-left-col">
+          <div className="profile-avatar-wrapper">
+            {user.avatar ? (
+              <img src={user.avatar} alt="Avatar" className="profile-avatar" />
+            ) : (
+              <div className="profile-avatar">
+                {user.name?.charAt(0)?.toUpperCase()}
+              </div>
+            )}
+            <button
+              type="button"
+              className="profile-avatar-edit"
+              onClick={() => setShowAvatarModal(true)}
+              title="Cập nhật ảnh đại diện"
+            >
+              <FiCamera size={17} />
+            </button>
+          </div>
+
+          <h3 className="profile-name">{user.name}</h3>
+          <div className="profile-role">{resolvePositionName()}</div>
+          <div className="profile-dept-pill">
+            <FiBriefcase size={13} />
+            <span>Phòng {resolveDepartmentName()}</span>
+          </div>
+
+          <div className="profile-stats-row">
+            <div className="profile-stat-box">
+              <div className="profile-stat-box-label">Mã định danh</div>
+              <div className="profile-stat-box-value code">{renderEmployeeId(user.employeeCode)}</div>
+            </div>
+            <div className="profile-stat-box">
+              <div className="profile-stat-box-label">Gia nhập</div>
+              <div className="profile-stat-box-value">{formatDate(user.createdAt)}</div>
+            </div>
+          </div>
+
+          <div className="profile-left-actions">
+            <button className="profile-btn profile-btn-primary full-width" onClick={() => setShowProfileModal(true)}>
+              <FiEdit size={15} /> Chỉnh sửa hồ sơ
+            </button>
+            <button className="profile-btn profile-btn-outline full-width" onClick={() => setShowPasswordModal(true)}>
+              <FiLock size={15} /> Đổi mật khẩu bảo mật
+            </button>
+          </div>
         </div>
 
-        <div className="profile-main-card">
-          {/* Left Column - Avatar & Core Info */}
-          <div className="profile-left-col">
-            <div className="profile-avatar-wrapper">
-              {user.avatar ? (
-                <img src={user.avatar} alt="Avatar" className="profile-avatar" />
-              ) : (
-                <div className="profile-avatar">
-                  {user.name?.charAt(0)?.toUpperCase()}
+        {/* Right Column - Structured 2-Column Enterprise Sections */}
+        <div className="profile-right-col">
+          {/* Section 1: Thông tin cá nhân & công tác */}
+          <div className="profile-section-block">
+            <div className="profile-section-header">
+              <span className="profile-section-title">1. Thông tin Cá nhân & Công tác</span>
+              <span className="profile-role-chip">{resolveRoleBadge()}</span>
+            </div>
+
+            <div className="profile-details-grid">
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiUser /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Họ và tên</div>
+                  <div className="profile-field-value">{user.name}</div>
                 </div>
-              )}
-              <div className="profile-avatar-edit" onClick={() => setShowAvatarModal(true)}>
-                <FiCamera size={18} />
               </div>
-            </div>
 
-            <h3 className="profile-name">{user.name}</h3>
-            <div className="profile-role">
-              {user.position || (user.role === 'admin' ? 'Quản Trị Viên' : 'Nhân Viên')}
-            </div>
-
-            <div className="profile-stats-row">
-              <div className="profile-stat-box">
-                <div className="profile-stat-box-label">Mã NV</div>
-                <div className="profile-stat-box-value">{renderEmployeeId(user.employeeCode)}</div>
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiMail /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Email công việc</div>
+                  <div className="profile-field-value">{user.email}</div>
+                </div>
               </div>
-              <div className="profile-stat-box">
-                <div className="profile-stat-box-label">Tham gia</div>
-                <div className="profile-stat-box-value">{formatDate(user.createdAt)}</div>
+
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiPhone /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Số điện thoại</div>
+                  <div className={`profile-field-value ${!user.phone ? 'muted' : ''}`}>
+                    {user.phone || 'Chưa cập nhật'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiBriefcase /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Phòng ban & Chức danh</div>
+                  <div className="profile-field-value">
+                    {resolveDepartmentName()} • {resolvePositionName()}
+                  </div>
+                </div>
+              </div>
+
+              <div className="profile-field-card span-2">
+                <div className="profile-field-icon"><FiMapPin /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Địa chỉ thường trú / Liên hệ</div>
+                  <div className={`profile-field-value ${!user.address ? 'muted' : ''}`}>
+                    {user.address || 'Chưa cập nhật địa chỉ liên hệ'}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Right Column - Details */}
-          <div className="profile-right-col">
-            <div className="profile-info-grid">
-              <div className="profile-info-row">
-                <div className="profile-info-label">
-                  <FiMail /> Họ tên
+          {/* Section 2: Tài khoản ngân hàng nhận lương */}
+          <div className="profile-section-block">
+            <div className="profile-section-header">
+              <span className="profile-section-title">2. Tài khoản Ngân hàng (Thụ hưởng lương)</span>
+              {!user.bankAccountNo && (
+                <button
+                  type="button"
+                  className="profile-inline-link"
+                  onClick={() => setShowProfileModal(true)}
+                >
+                  + Cập nhật ngay
+                </button>
+              )}
+            </div>
+
+            <div className="profile-details-grid three-cols">
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiCreditCard /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Ngân hàng</div>
+                  <div className={`profile-field-value ${!user.bankName ? 'muted' : ''}`}>
+                    {BANK_LIST.find(b => b.code === user.bankName)?.name || user.bankName || 'Chưa cập nhật'}
+                  </div>
                 </div>
-                <div className="profile-info-value">{user.name}</div>
-              </div>
-              
-              <div className="profile-info-row">
-                <div className="profile-info-label">
-                  <FiMail /> Email
-                </div>
-                <div className="profile-info-value">{user.email}</div>
               </div>
 
-              <div className="profile-info-row">
-                <div className="profile-info-label">
-                  <FiPhone /> Số điện thoại
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiHash /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Số tài khoản</div>
+                  <div className={`profile-field-value mono ${!user.bankAccountNo ? 'muted' : ''}`}>
+                    {user.bankAccountNo || 'Chưa cập nhật'}
+                  </div>
                 </div>
-                <div className="profile-info-value">{user.phone || 'Chưa cập nhật'}</div>
               </div>
 
-              <div className="profile-info-row">
-                <div className="profile-info-label">
-                  <FiMapPin /> Địa chỉ
+              <div className="profile-field-card">
+                <div className="profile-field-icon"><FiUserCheck /></div>
+                <div className="profile-field-body">
+                  <div className="profile-field-label">Chủ tài khoản</div>
+                  <div className={`profile-field-value ${!user.bankAccountName ? 'muted' : ''}`}>
+                    {user.bankAccountName || 'Chưa cập nhật'}
+                  </div>
                 </div>
-                <div className="profile-info-value">{user.address || 'Chưa cập nhật'}</div>
               </div>
+            </div>
+          </div>
 
-              <div className="profile-info-row">
-                <div className="profile-info-label">
-                  <FiBriefcase /> Phòng ban
+          {/* Section 3: 3 Thẻ chỉ số nghiệp vụ thực tế */}
+          <div className="profile-cards-bottom">
+            <div className={`profile-bottom-card ${user.hasFaceData ? 'emerald' : 'orange'}`}>
+              <div className="profile-bc-icon">
+                <FiShield />
+              </div>
+              <div className="profile-bc-content">
+                <div className="profile-bc-label">Sinh trắc học Face ID</div>
+                <div className="profile-bc-value">
+                  {user.hasFaceData ? 'Đã kích hoạt (512D)' : 'Chưa đăng ký mẫu'}
                 </div>
-                <div className="profile-info-value">
-                  {user.department === 'IT' ? 'Phát triển phần mềm (IT)' : user.department}
+                {!user.hasFaceData && (
+                  <button
+                    type="button"
+                    className="profile-bc-link"
+                    onClick={() => navigate('/attendance')}
+                  >
+                    Đăng ký tại trang Chấm công &rarr;
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="profile-bottom-card indigo">
+              <div className="profile-bc-icon">
+                <FiFileText />
+              </div>
+              <div className="profile-bc-content">
+                <div className="profile-bc-label">Diện hợp đồng & Quỹ phép</div>
+                <div className="profile-bc-value">
+                  {CONTRACT_TYPE_LABELS[user.contractType] || 'HĐLĐ Chính thức'}
+                </div>
+                <div className="profile-bc-sub">
+                  Quỹ phép năm: <strong>{user.leaveQuota ?? 15} ngày</strong>
                 </div>
               </div>
             </div>
 
-            {/* Bottom Cards */}
-            <div className="profile-cards-bottom">
-              <div className="profile-bottom-card orange">
-                <div className="profile-bc-icon"><FiDollarSign /></div>
-                <div className="profile-bc-content">
-                  <div className="profile-bc-label">Bậc lương hiện tại</div>
-                  <div className="profile-bc-value">Bậc {Math.floor((user.basicSalary || 8000000)/2000000)} / Senior</div>
+            <div className="profile-bottom-card blue">
+              <div className="profile-bc-icon">
+                <FiCheckCircle />
+              </div>
+              <div className="profile-bc-content" style={{ width: '100%' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div className="profile-bc-label">Mức độ hoàn thiện</div>
+                  <strong style={{ fontSize: '14px', color: 'var(--accent-primary)' }}>{profileCompletion}%</strong>
+                </div>
+                <div className="profile-progress-track">
+                  <div className="profile-progress-fill" style={{ width: `${profileCompletion}%` }} />
+                </div>
+                <div className="profile-bc-sub">
+                  {missingFields.length === 0
+                    ? 'Hồ sơ đã đầy đủ 100%'
+                    : `Thiếu: ${missingFields.slice(0, 2).join(', ')}${missingFields.length > 2 ? '...' : ''}`}
                 </div>
               </div>
-              <div className="profile-bottom-card blue">
-                <div className="profile-bc-icon"><FiCheckCircle /></div>
-                <div className="profile-bc-content">
-                  <div className="profile-bc-label">Xác thực hồ sơ</div>
-                  <div className="profile-bc-value">Hoàn tất {profileCompletion}%</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="profile-actions">
-              <button className="profile-btn profile-btn-outline" onClick={() => setShowPasswordModal(true)}>
-                <FiLock /> Đổi mật khẩu
-              </button>
-              <button className="profile-btn profile-btn-primary" onClick={() => setShowProfileModal(true)}>
-                <FiEdit /> Chỉnh sửa thông tin
-              </button>
             </div>
           </div>
         </div>
@@ -302,14 +480,14 @@ const ProfilePage = () => {
       {/* Edit Profile Modal */}
       {showProfileModal && (
         <div className="modal-overlay" onClick={() => setShowProfileModal(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 450 }}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <h3 className="modal-title">Cập nhật thông tin cá nhân</h3>
               <button className="btn-icon" onClick={() => setShowProfileModal(false)}><FiX /></button>
             </div>
             <form onSubmit={handleUpdateProfile}>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Họ Tên</label>
+              <div className="form-group" style={{ marginBottom: 14 }}>
+                <label className="form-label">Họ và tên *</label>
                 <input 
                   className="form-input" 
                   value={profileData.name} 
@@ -319,37 +497,88 @@ const ProfilePage = () => {
                   required 
                 />
               </div>
-              <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Email</label>
-                <input 
-                  className="form-input" 
-                  type="email" 
-                  value={profileData.email} 
-                  onChange={(e) => setProfileData({ ...profileData, email: e.target.value })} 
-                  required 
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: 14 }}>
+                <div className="form-group">
+                  <label className="form-label">Email *</label>
+                  <input 
+                    className="form-input" 
+                    type="email" 
+                    value={profileData.email} 
+                    onChange={(e) => setProfileData({ ...profileData, email: e.target.value })} 
+                    required 
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">Số điện thoại</label>
+                  <input 
+                    className="form-input" 
+                    type="tel" 
+                    placeholder="VD: 0912345678"
+                    value={profileData.phone} 
+                    onChange={(e) => setProfileData({ ...profileData, phone: e.target.value })} 
+                    pattern="^(0[3|5|7|8|9])[0-9]{8}$" 
+                    title="Số điện thoại gồm 10 chữ số, bắt đầu bằng 03, 05, 07, 08 hoặc 09" 
+                  />
+                </div>
               </div>
               <div className="form-group" style={{ marginBottom: 16 }}>
-                <label className="form-label">Số điện thoại</label>
-                <input 
-                  className="form-input" 
-                  type="tel" 
-                  value={profileData.phone} 
-                  onChange={(e) => setProfileData({ ...profileData, phone: e.target.value })} 
-                  pattern="^(0[3|5|7|8|9])[0-9]{8}$" 
-                  title="Số điện thoại phải chứa 10 chữ số và bắt đầu bằng 03, 05, 07, 08 hoặc 09" 
-                />
-              </div>
-              <div className="form-group" style={{ marginBottom: 24 }}>
-                <label className="form-label">Địa chỉ</label>
+                <label className="form-label">Địa chỉ liên hệ</label>
                 <input 
                   className="form-input" 
                   type="text" 
+                  placeholder="Nhập địa chỉ hiện tại..."
                   value={profileData.address} 
                   onChange={(e) => setProfileData({ ...profileData, address: e.target.value })} 
                 />
               </div>
-              <div className="modal-footer" style={{ marginTop: 24 }}>
+              <div style={{ borderTop: '1px dashed var(--border-color)', margin: '16px 0', paddingTop: 16 }}>
+                <h4 style={{ fontSize: '13px', fontWeight: 700, marginBottom: '12px', color: 'var(--text-primary)', textTransform: 'uppercase' }}>
+                  Tài khoản ngân hàng nhận lương
+                </h4>
+                
+                <div className="form-group" style={{ marginBottom: 12 }}>
+                  <label className="form-label">Tên Ngân hàng</label>
+                  <select 
+                    className="form-select" 
+                    value={profileData.bankName} 
+                    onChange={(e) => setProfileData({
+                      ...profileData,
+                      bankName: e.target.value,
+                      bankAccountName: profileData.bankAccountName || user.name?.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Đ/g, "D").replace(/đ/g, "d")
+                    })}
+                  >
+                    <option value="">-- Chọn ngân hàng --</option>
+                    {BANK_LIST.map(bank => (
+                      <option key={bank.code} value={bank.code}>{bank.name}</option>
+                    ))}
+                  </select>
+                </div>
+                
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                  <div className="form-group">
+                    <label className="form-label">Số tài khoản</label>
+                    <input 
+                      className="form-input" 
+                      type="text" 
+                      placeholder="Nhập số tài khoản" 
+                      value={profileData.bankAccountNo} 
+                      onChange={(e) => setProfileData({ ...profileData, bankAccountNo: e.target.value.replace(/\D/g, '') })} 
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Chủ tài khoản (Không dấu)</label>
+                    <input 
+                      className="form-input" 
+                      type="text" 
+                      placeholder="VD: LAM NHUT KHANG"
+                      value={profileData.bankAccountName} 
+                      onChange={(e) => setProfileData({ ...profileData, bankAccountName: e.target.value.toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/Đ/g, "D").replace(/đ/g, "d") })} 
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-footer" style={{ marginTop: 20 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowProfileModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary" disabled={profileUpdating}>
                   {profileUpdating ? 'Đang lưu...' : 'Lưu thay đổi'}
@@ -365,7 +594,7 @@ const ProfilePage = () => {
         <div className="modal-overlay" onClick={() => setShowPasswordModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 400 }}>
             <div className="modal-header">
-              <h3 className="modal-title">Đổi mật khẩu</h3>
+              <h3 className="modal-title">Đổi mật khẩu bảo mật</h3>
               <button className="btn-icon" onClick={() => setShowPasswordModal(false)}><FiX /></button>
             </div>
             <form onSubmit={handleUpdatePassword}>
@@ -392,7 +621,7 @@ const ProfilePage = () => {
                 />
               </div>
               <div className="form-group" style={{ marginBottom: 24 }}>
-                <label className="form-label">Xác nhận mật khẩu mới</label>
+                <label className="form-label">Xác nhận mật khẩu mới *</label>
                 <input 
                   className="form-input" 
                   type="password" 
@@ -405,7 +634,7 @@ const ProfilePage = () => {
               <div className="modal-footer" style={{ marginTop: 24 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowPasswordModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary" disabled={passwordUpdating}>
-                  {passwordUpdating ? 'Đang lưu...' : 'Đổi mật khẩu'}
+                  {passwordUpdating ? 'Đang lưu...' : 'Xác nhận đổi'}
                 </button>
               </div>
             </form>
@@ -423,10 +652,7 @@ const ProfilePage = () => {
             </div>
             <form onSubmit={handleUpdateAvatar}>
               <div className="form-group" style={{ marginBottom: 24, textAlign: 'center' }}>
-                <p style={{ fontSize: '14px', marginBottom: '16px', color: 'var(--text-secondary)' }}>
-                  Hãy chọn một tấm ảnh rõ nét từ thiết bị hoặc sử dụng camera để chụp trực tiếp.
-                </p>
-                <div style={{ display: 'flex', gap: '16px', justifyContent: 'center', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', marginBottom: '16px', marginTop: '8px' }}>
                   <input 
                     type="file" 
                     accept="image/*" 
@@ -444,16 +670,15 @@ const ProfilePage = () => {
                   />
                   
                   <label htmlFor="upload-avatar" className="profile-btn profile-btn-outline" style={{ cursor: 'pointer', padding: '8px 16px', fontSize: '13px' }}>
-                    Tải ảnh lên
+                    Tải ảnh từ máy
                   </label>
                   <label htmlFor="capture-avatar" className="profile-btn profile-btn-outline" style={{ cursor: 'pointer', padding: '8px 16px', fontSize: '13px' }}>
-                    Chụp ảnh
+                    Chụp trực tiếp
                   </label>
                 </div>
 
                 {avatarData.avatar && (
-                  <div style={{ marginTop: '24px' }}>
-                    <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '8px' }}>Bản xem trước:</p>
+                  <div style={{ marginTop: '20px' }}>
                     <img 
                       src={avatarData.avatar} 
                       alt="Preview" 
@@ -469,10 +694,10 @@ const ProfilePage = () => {
                   </div>
                 )}
               </div>
-              <div className="modal-footer" style={{ marginTop: 24 }}>
+              <div className="modal-footer" style={{ marginTop: 20 }}>
                 <button type="button" className="btn btn-secondary" onClick={() => setShowAvatarModal(false)}>Hủy</button>
                 <button type="submit" className="btn btn-primary" disabled={avatarUpdating}>
-                  {avatarUpdating ? 'Đang lưu...' : 'Lưu ảnh'}
+                  {avatarUpdating ? 'Đang lưu...' : 'Lưu ảnh đại diện'}
                 </button>
               </div>
             </form>

@@ -39,6 +39,37 @@ const SalaryConfig = () => {
   });
 
   const [isEdit, setIsEdit] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState('all');
+
+  const PRESET_TEMPLATES = [
+    { key: 'INSURANCE_RATE', name: 'Tỷ lệ trích Bảo hiểm bắt buộc (BHXH/YT/TN)', value: 10.5, valueType: 'percentage', category: 'insurance', description: 'Tổng tỷ lệ khấu trừ BHXH (8%) + BHYT (1.5%) + BHTN (1%) của người lao động (10.5%)' },
+    { key: 'INSURANCE_MIN_DAYS', name: 'Số ngày công tối thiểu trích Bảo hiểm', value: 14, valueType: 'number', category: 'insurance', description: 'Số ngày công hưởng lương tối thiểu trong tháng để áp dụng trích đóng bảo hiểm (14 ngày)' },
+    { key: 'OVERTIME_WEEKDAY_MULTIPLIER', name: 'Hệ số OT Ngày thường', value: 1.5, valueType: 'number', category: 'overtime', description: 'Hệ số nhân lương làm thêm giờ vào ngày thường (1.5x = 150%)' },
+    { key: 'OVERTIME_WEEKEND_MULTIPLIER', name: 'Hệ số OT Cuối tuần', value: 2.0, valueType: 'number', category: 'overtime', description: 'Hệ số nhân lương làm thêm giờ vào ngày nghỉ cuối tuần (2.0x = 200%)' },
+    { key: 'OVERTIME_HOLIDAY_MULTIPLIER', name: 'Hệ số OT Ngày lễ / Tết', value: 3.0, valueType: 'number', category: 'overtime', description: 'Hệ số nhân lương làm thêm giờ vào ngày lễ, Tết (3.0x = 300%)' },
+    { key: 'LATE_PENALTY_TIER_1', name: 'Phạt đi trễ Mức 1 (6 - 15 phút)', value: 20000, valueType: 'number', category: 'penalty', description: 'Mức phạt kỷ luật khi đi trễ từ 6 đến 15 phút (VNĐ/lần)' },
+    { key: 'LATE_PENALTY_TIER_2', name: 'Phạt đi trễ Mức 2 (16 - 30 phút)', value: 50000, valueType: 'number', category: 'penalty', description: 'Mức phạt kỷ luật khi đi trễ từ 16 đến 30 phút (VNĐ/lần)' },
+    { key: 'LATE_PENALTY_TIER_3', name: 'Phạt đi trễ Mức 3 (> 30 phút)', value: 100000, valueType: 'number', category: 'penalty', description: 'Mức phạt kỷ luật khi đi trễ trên 30 phút (VNĐ/lần)' },
+    { key: 'STANDARD_WORK_HOURS', name: 'Giờ làm việc tiêu chuẩn / ngày', value: 8, valueType: 'number', category: 'attendance', description: 'Số giờ làm việc hành chính tiêu chuẩn trong 1 ngày (8 giờ)' },
+    { key: 'LUNCH_ALLOWANCE_MONTHLY', name: 'Phụ cấp ăn trưa định mức', value: 730000, valueType: 'number', category: 'allowance', description: 'Phụ cấp tiền ăn giữa ca cố định hàng tháng (VNĐ/tháng)' },
+  ];
+
+  const handleOpenPreset = (preset) => {
+    setFormData({
+      _id: null,
+      key: preset.key,
+      name: preset.name,
+      value: preset.value,
+      valueType: preset.valueType,
+      category: preset.category,
+      description: preset.description,
+      effectiveFrom: new Date().toISOString().split('T')[0],
+      effectiveTo: '',
+      isActive: true
+    });
+    setIsEdit(false);
+    setShowModal(true);
+  };
 
   useEffect(() => {
     fetchConfigs();
@@ -131,17 +162,35 @@ const SalaryConfig = () => {
   const translateCategory = (cat) => {
     const map = {
       attendance: 'Chấm công',
-      overtime: 'Làm thêm giờ',
+      overtime: 'Làm thêm giờ (OT)',
       allowance: 'Phụ cấp',
       deduction: 'Khấu trừ',
-      insurance: 'Bảo hiểm',
+      penalty: 'Mức phạt vi phạm',
+      insurance: 'Bảo hiểm (BHXH/YT/TN)',
       tax: 'Thuế TNCN',
       payroll: 'Lương chung'
     };
     return map[cat] || cat;
   };
 
+  const getCategoryStyle = (cat) => {
+    const styles = {
+      insurance: { bg: 'rgba(37, 99, 235, 0.08)', color: '#2563eb', border: 'rgba(37, 99, 235, 0.2)' },
+      overtime: { bg: 'rgba(124, 58, 237, 0.08)', color: '#7c3aed', border: 'rgba(124, 58, 237, 0.2)' },
+      allowance: { bg: 'rgba(16, 185, 129, 0.08)', color: '#059669', border: 'rgba(16, 185, 129, 0.2)' },
+      penalty: { bg: 'rgba(239, 68, 68, 0.08)', color: '#dc2626', border: 'rgba(239, 68, 68, 0.2)' },
+      deduction: { bg: 'rgba(245, 158, 11, 0.08)', color: '#d97706', border: 'rgba(245, 158, 11, 0.2)' },
+    };
+    return styles[cat] || { bg: 'var(--bg-secondary)', color: 'var(--text-secondary)', border: 'var(--border-color)' };
+  };
+
   const activeCount = configs.filter(c => c.isActive).length;
+  const filteredConfigs = selectedCategory === 'all'
+    ? configs
+    : configs.filter(c => {
+        if (selectedCategory === 'penalty_deduction') return c.category === 'penalty' || c.category === 'deduction';
+        return c.category === selectedCategory;
+      });
 
   const columns = [
     {
@@ -159,21 +208,24 @@ const SalaryConfig = () => {
     {
       header: 'Phân nhóm',
       key: 'category',
-      render: (cfg) => (
-        <span 
-          style={{
-            fontSize: '11px',
-            fontWeight: 600,
-            padding: '2px 8px',
-            borderRadius: '4px',
-            background: 'var(--bg-elevated)',
-            color: 'var(--text-secondary)',
-            border: '1px solid var(--border-subtle)'
-          }}
-        >
-          {translateCategory(cfg.category)}
-        </span>
-      )
+      render: (cfg) => {
+        const cStyle = getCategoryStyle(cfg.category);
+        return (
+          <span 
+            style={{
+              fontSize: '11px',
+              fontWeight: 600,
+              padding: '3px 9px',
+              borderRadius: '6px',
+              background: cStyle.bg,
+              color: cStyle.color,
+              border: `1px solid ${cStyle.border}`
+            }}
+          >
+            {translateCategory(cfg.category)}
+          </span>
+        );
+      }
     },
     {
       header: 'Giá trị thiết lập',
@@ -238,108 +290,230 @@ const SalaryConfig = () => {
     }
   ];
 
-  const actionButton = (
-    <button 
-      type="button"
-      className="btn btn-primary"
-      onClick={() => handleOpenModal()}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', height: '32px', padding: '4px 12px', fontSize: '12px' }}
-    >
-      <LuPlus size={14} />
-      <span>Thêm cấu hình mới</span>
-    </button>
-  );
-
   return (
     <div className="page-container" style={{ padding: '20px 24px', width: '100%' }}>
-      {/* 1. Header */}
-      <div 
-        style={{ 
-          display: 'flex', 
-          justifyContent: 'space-between', 
-          alignItems: 'center', 
-          flexWrap: 'wrap', 
-          gap: '12px',
-          marginBottom: '16px'
-        }}
-      >
-        <div>
-          <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <LuSettings style={{ color: 'var(--brand-primary)' }} />
-            Cấu Hình Lương Động (Salary Configuration)
-          </h1>
-          <p style={{ margin: '2px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
-            Quản lý các tham số, tỷ lệ BHXH, hệ số làm thêm giờ (OT) và định mức tính lương tự động
-          </p>
+      {/* 1. SaaS Hero Panel (Clean, no duplicate button) */}
+      <div className="saas-hero-panel" style={{ padding: '18px 22px', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div>
+            <div className="saas-hero-badge">
+              <LuSettings size={13} />
+              <span>Cấu Hình Tham Số & Quy Tắc Lương</span>
+            </div>
+            <h1 className="saas-hero-title" style={{ marginBottom: '4px' }}>
+              Cấu hình tham số tính lương & Mức phạt
+            </h1>
+            <p className="saas-hero-subtitle" style={{ margin: 0 }}>
+              Thiết lập tỷ lệ trích nộp BHXH, BHYT, BHTN, hệ số làm thêm giờ (OT), định mức phụ cấp và quy tắc xử phạt đi muộn toàn doanh nghiệp.
+            </p>
+          </div>
         </div>
-
-        <button 
-          type="button"
-          className="btn btn-primary"
-          onClick={() => handleOpenModal()}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', fontSize: '13px' }}
-        >
-          <LuPlus size={15} />
-          <span>Thêm cấu hình</span>
-        </button>
       </div>
 
       {error && (
-        <div style={{ padding: '10px 14px', background: 'var(--status-danger-bg)', border: '1px solid var(--status-danger-border)', borderRadius: '6px', color: 'var(--status-danger-text)', fontSize: '13px', marginBottom: '16px' }}>
+        <div style={{ padding: '12px 16px', background: 'var(--status-danger-bg)', border: '1px solid var(--status-danger-border)', borderRadius: '8px', color: 'var(--status-danger-text)', fontSize: '13px', marginBottom: '16px' }}>
           <span>{error}</span>
         </div>
       )}
 
-      {/* 2. Operational 1-Line Stat Strip */}
-      <div 
-        style={{ 
-          display: 'grid', 
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', 
-          gap: '12px',
-          background: 'var(--bg-surface)', 
-          border: '1px solid var(--border-subtle)', 
-          borderRadius: '8px', 
-          padding: '12px 16px',
-          marginBottom: '16px'
-        }}
-      >
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-            Tổng số tham số
+      {/* 2. SaaS Operational Metric Grid (Standardized Terminology) */}
+      <div className="saas-metric-grid" style={{ marginBottom: '16px' }}>
+        <div className="saas-metric-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="saas-metric-label">Tổng số tham số</span>
+            <div className="saas-metric-icon" style={{ background: 'rgba(37, 99, 235, 0.1)', color: '#2563eb' }}>
+              <LuSettings size={18} />
+            </div>
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--text-primary)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-            {configs.length} tham số
-          </div>
+          <div className="saas-metric-value">{configs.length} <span className="saas-metric-unit">tham số</span></div>
+          <div className="saas-metric-sub">Bao gồm BHXH, OT, Phụ cấp & Mức phạt</div>
         </div>
 
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-            Đang áp dụng (Active)
+        <div className="saas-metric-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="saas-metric-label">Tham số đang hiệu lực</span>
+            <div className="saas-metric-icon" style={{ background: 'rgba(16, 185, 129, 0.1)', color: '#059669' }}>
+              <LuCheck size={18} />
+            </div>
           </div>
-          <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--status-success-text)', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
-            {activeCount} tham số
-          </div>
+          <div className="saas-metric-value" style={{ color: '#059669' }}>{activeCount} <span className="saas-metric-unit">tham số</span></div>
+          <div className="saas-metric-sub">Đang áp dụng trong kỳ lương hiện hành</div>
         </div>
 
-        <div>
-          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-            Động cơ tính toán
+        <div className="saas-metric-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="saas-metric-label">Phương thức tính lương</span>
+            <div className="saas-metric-icon" style={{ background: 'rgba(59, 130, 246, 0.1)', color: '#2563eb' }}>
+              <LuShieldCheck size={18} />
+            </div>
           </div>
-          <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--brand-primary)', marginTop: '4px' }}>
-            Dynamic Engine
+          <div className="saas-metric-value" style={{ color: '#2563eb', fontSize: '16px', lineHeight: 1.3 }}>Công thức tính lương động</div>
+          <div className="saas-metric-sub">Tự động đồng bộ vào bảng lương tháng</div>
+        </div>
+
+        <div className="saas-metric-card">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="saas-metric-label">Phạm vi áp dụng</span>
+            <div className="saas-metric-icon" style={{ background: 'rgba(245, 158, 11, 0.1)', color: '#d97706' }}>
+              <LuLayers size={18} />
+            </div>
           </div>
+          <div className="saas-metric-value" style={{ color: '#d97706', fontSize: '16px', lineHeight: 1.3 }}>Toàn bộ nhân viên</div>
+          <div className="saas-metric-sub">Chuẩn hóa theo quy chế doanh nghiệp</div>
         </div>
       </div>
 
-      {/* 3. Dense Data Table */}
-      <DataTable 
-        columns={columns}
-        data={configs}
-        loading={loading}
-        actions={actionButton}
-        emptyTitle="Chưa có cấu hình lương nào"
-        emptyDescription="Nhấn 'Thêm cấu hình mới' để tạo tham số tính lương."
-      />
+      {/* 3. Dense Data Table in SaaS Card with SINGLE Action Button in Header */}
+      <div className="saas-card" style={{ padding: '18px 20px' }}>
+        <div
+          className="saas-card-header"
+          style={{
+            marginBottom: '14px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '12px'
+          }}
+        >
+          <div>
+            <h3 className="saas-card-title" style={{ margin: 0 }}>Danh mục tham số cấu hình bảng lương</h3>
+          </div>
+
+          <button 
+            type="button"
+            className="btn btn-primary"
+            onClick={() => handleOpenModal()}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px 16px',
+              fontSize: '13px',
+              fontWeight: 600,
+              borderRadius: '8px',
+              boxShadow: '0 2px 8px rgba(37, 99, 235, 0.2)'
+            }}
+          >
+            <LuPlus size={15} />
+            <span>Thêm tham số cấu hình</span>
+          </button>
+        </div>
+
+        {/* Category Filter Pills */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}>
+          {[
+            { id: 'all', label: `Tất cả (${configs.length})` },
+            { id: 'insurance', label: 'Bảo hiểm (BHXH/BHYT/BHTN)' },
+            { id: 'overtime', label: 'Làm thêm giờ (OT)' },
+            { id: 'allowance', label: 'Phụ cấp' },
+            { id: 'penalty_deduction', label: 'Mức phạt & Khấu trừ' },
+            { id: 'attendance', label: 'Chấm công' },
+          ].map(tab => {
+            const isTabActive = selectedCategory === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSelectedCategory(tab.id)}
+                style={{
+                  padding: '5px 12px',
+                  fontSize: '12px',
+                  fontWeight: isTabActive ? 600 : 500,
+                  borderRadius: '6px',
+                  border: isTabActive ? '1px solid rgba(37, 99, 235, 0.35)' : '1px solid var(--border-color)',
+                  background: isTabActive ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg-secondary)',
+                  color: isTabActive ? '#2563eb' : 'var(--text-secondary)',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {loading ? (
+          <LoadingState message="Đang tải danh mục tham số..." minHeight="140px" />
+        ) : filteredConfigs.length === 0 ? (
+          <div
+            style={{
+              border: '1px dashed var(--border-color)',
+              borderRadius: '10px',
+              padding: '20px',
+              background: 'var(--bg-secondary)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div>
+                <h4 style={{ margin: '0 0 3px', fontSize: '13.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  Chưa có tham số cấu hình nào trong nhóm này
+                </h4>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>
+                  Chọn nhanh một mẫu tham số tiêu chuẩn bên dưới hoặc nhấn nút <strong>"Thêm tham số cấu hình"</strong> ở góc phải để thiết lập mới.
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: '10px' }}>
+              {PRESET_TEMPLATES.map((preset) => {
+                const cStyle = getCategoryStyle(preset.category);
+                return (
+                  <div
+                    key={preset.key}
+                    onClick={() => handleOpenPreset(preset)}
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      background: 'var(--bg-card)',
+                      border: '1px solid var(--border-color)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                      transition: 'border-color 0.15s ease, transform 0.15s ease'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.borderColor = '#3b82f6';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.borderColor = 'var(--border-color)';
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontSize: '10.5px', fontWeight: 600, padding: '1px 6px', borderRadius: '4px', background: cStyle.bg, color: cStyle.color }}>
+                        {translateCategory(preset.category)}
+                      </span>
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#2563eb' }}>
+                        {formatValueDisplay(preset.value, preset.valueType)}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)', marginTop: '2px' }}>
+                      {preset.name}
+                    </div>
+                    <div style={{ fontSize: '11px', fontFamily: 'monospace', color: 'var(--text-muted)' }}>
+                      + Khởi tạo {preset.key}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <DataTable 
+            columns={columns}
+            data={filteredConfigs}
+            loading={loading}
+            emptyTitle="Chưa có cấu hình lương nào"
+            emptyDescription="Nhấn 'Thêm tham số cấu hình' để tạo tham số tính lương."
+          />
+        )}
+      </div>
+
 
       {/* 4. Modal: Create / Edit Config */}
       <Modal
@@ -412,13 +586,14 @@ const SalaryConfig = () => {
               Phân nhóm (Category)
             </label>
             <select className="form-select" value={formData.category} onChange={(e) => setFormData({...formData, category: e.target.value})}>
-              <option value="attendance">Chấm công (Attendance)</option>
-              <option value="overtime">Làm thêm giờ (Overtime)</option>
+              <option value="insurance">Bảo hiểm (BHXH / BHYT / BHTN)</option>
+              <option value="overtime">Làm thêm giờ (Overtime - OT)</option>
               <option value="allowance">Phụ cấp (Allowance)</option>
-              <option value="deduction">Khấu trừ (Deduction)</option>
-              <option value="insurance">Bảo hiểm (Insurance)</option>
+              <option value="penalty">Mức phạt vi phạm / Đi muộn (Penalty)</option>
+              <option value="deduction">Khấu trừ cố định (Deduction)</option>
+              <option value="attendance">Quy chuẩn chấm công (Attendance)</option>
               <option value="tax">Thuế TNCN (Tax)</option>
-              <option value="payroll">Lương chung (Payroll)</option>
+              <option value="payroll">Tham số lương chung (Payroll)</option>
             </select>
           </div>
 

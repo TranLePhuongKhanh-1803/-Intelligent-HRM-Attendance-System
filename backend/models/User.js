@@ -39,13 +39,14 @@ const userSchema = new mongoose.Schema({
     uppercase: true,
   },
   department: {
-    type: String,
-    enum: ['IT', 'HR', 'Accounting'],
-    default: 'IT',
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Department',
+    default: null,
   },
   position: {
-    type: String,
-    default: '',
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Position',
+    default: null,
   },
   phone: {
     type: String,
@@ -63,7 +64,7 @@ const userSchema = new mongoose.Schema({
   },
   basicSalary: {
     type: Number,
-    default: 8000000, // Defautl basic salary 8M for regular employee
+    default: 8000000, // Legacy field, should use Contract
   },
   leaveQuota: {
     type: Number,
@@ -90,9 +91,44 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: true,
   },
+  lockReason: {
+    type: String,
+    default: '',
+  },
+  lockedAt: {
+    type: Date,
+    default: null,
+  },
+  lockedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
   permissions: {
     type: [String],
     default: [],
+  },
+  bankName: {
+    type: String,
+    default: '',
+  },
+  bankAccountNo: {
+    type: String,
+    default: '',
+  },
+  bankAccountName: {
+    type: String,
+    default: '',
+  },
+  resetPasswordOTP: {
+    type: String,
+    default: null,
+    select: false,
+  },
+  resetPasswordExpire: {
+    type: Date,
+    default: null,
+    select: false,
   },
 }, {
   timestamps: true,
@@ -110,5 +146,24 @@ userSchema.pre('save', async function (next) {
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
 };
+
+// Cascade delete related records
+userSchema.pre('findOneAndDelete', async function (next) {
+  const userId = this.getQuery()._id;
+  if (!userId) return next();
+  
+  try {
+    await mongoose.model('Attendance').deleteMany({ userId });
+    await mongoose.model('LeaveRequest').deleteMany({ user: userId });
+    await mongoose.model('OvertimeRequest').deleteMany({ user: userId });
+    await mongoose.model('WorkSchedule').deleteMany({ user: userId });
+    await mongoose.model('Contract').deleteMany({ user: userId });
+    await mongoose.model('Salary').deleteMany({ userId });
+    await mongoose.model('Payslip').deleteMany({ userId });
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 module.exports = mongoose.model('User', userSchema);

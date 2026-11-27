@@ -5,14 +5,18 @@ const {
   getMyLeaves,
   getDepartmentLeaves,
   updateLeaveStatus,
+  cancelLeave,
   getAllLeaves,
 } = require('../controllers/leaveController');
-const { protect, adminOnly, adminOrManager } = require('../middleware/authMiddleware');
+const { protect, adminOnly, adminOrManager, adminOrHR } = require('../middleware/authMiddleware');
 
-// User routes
+// User routes (support both POST /api/leaves and POST /api/leaves/my)
 router.route('/my')
   .post(protect, createLeaveRequest)
   .get(protect, getMyLeaves);
+
+// Cancel own leave request
+router.route('/:id/cancel').put(protect, cancelLeave);
 
 // Manager routes
 router.route('/department')
@@ -21,8 +25,9 @@ router.route('/department')
 router.route('/:id/status')
   .put(protect, adminOrManager, updateLeaveStatus);
 
-// Admin routes
+// Root route: POST to create leave request, GET all leave requests for Admin/HR
 router.route('/')
-  .get(protect, adminOnly, getAllLeaves);
+  .post(protect, createLeaveRequest)
+  .get(protect, adminOrHR, getAllLeaves);
 
 module.exports = router;

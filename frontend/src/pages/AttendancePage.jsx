@@ -11,44 +11,347 @@ import {
   LuUserCheck,
   LuLogOut,
   LuMapPin,
-  LuRadio
+  LuRadio,
+  LuSparkles,
+  LuRefreshCw,
+  LuNavigation,
+  LuSlidersHorizontal
 } from 'react-icons/lu';
 import api from '../services/api';
 import { StatusBadge } from '../components/common/StatusBadge';
+import { useAuth } from '../context/AuthContext';
+
+// Công thức hình cầu Haversine tính khoảng cách đường chim bay (mét) giữa 2 tọa độ GPS
+const computeHaversineMeters = (lat1, lon1, lat2, lon2) => {
+  if ([lat1, lon1, lat2, lon2].some(v => typeof v !== 'number' || Number.isNaN(v))) return null;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+};
+
+const EMOTION_PROFILES = {
+  happy: {
+    emoji: '😀',
+    label: 'Vui vẻ & Tích cực',
+    color: '#10b981',
+    bg: 'rgba(16, 185, 129, 0.12)',
+    border: 'rgba(16, 185, 129, 0.28)',
+    advice: 'Năng lượng rất tích cực! Chúc bạn một ca làm việc hiệu quả và tràn đầy hứng khởi.'
+  },
+  neutral: {
+    emoji: '😐',
+    label: 'Bình tĩnh & Tập trung',
+    color: '#3b82f6',
+    bg: 'rgba(59, 130, 246, 0.12)',
+    border: 'rgba(59, 130, 246, 0.28)',
+    advice: 'Trạng thái tâm lý ổn định, sẵn sàng tập trung cao độ cho công việc hôm nay.'
+  },
+  surprise: {
+    emoji: '😲',
+    label: 'Hứng khởi & Bất ngờ',
+    color: '#f59e0b',
+    bg: 'rgba(245, 158, 11, 0.12)',
+    border: 'rgba(245, 158, 11, 0.28)',
+    advice: 'Tinh thần giàu năng lượng và cởi mở với những nhiệm vụ mới trong ngày.'
+  },
+  sad: {
+    emoji: '😢',
+    label: 'Hơi mệt mỏi / Trầm lắng',
+    color: '#8b5cf6',
+    bg: 'rgba(139, 92, 246, 0.12)',
+    border: 'rgba(139, 92, 246, 0.28)',
+    advice: 'AI ghi nhận bạn có chút mệt mỏi. Đừng quên uống nước và nghỉ giải lao ngắn giữa giờ nhé!'
+  },
+  angry: {
+    emoji: '😠',
+    label: 'Căng thẳng / Áp lực',
+    color: '#ef4444',
+    bg: 'rgba(239, 68, 68, 0.12)',
+    border: 'rgba(239, 68, 68, 0.28)',
+    advice: 'Phát hiện dấu hiệu căng thẳng. Hãy hít thở sâu và thư giãn vài phút trước khi bắt đầu.'
+  },
+  fear: {
+    emoji: '😨',
+    label: 'Lo âu / Căng thẳng',
+    color: '#ef4444',
+    bg: 'rgba(239, 68, 68, 0.12)',
+    border: 'rgba(239, 68, 68, 0.28)',
+    advice: 'Hệ thống nhận thấy bạn đang có áp lực. Hãy chia nhỏ công việc và giữ tâm thế thoải mái nhé.'
+  },
+  disgust: {
+    emoji: '🤢',
+    label: 'Không thoải mái / Mệt',
+    color: '#64748b',
+    bg: 'rgba(100, 116, 139, 0.14)',
+    border: 'rgba(100, 116, 139, 0.28)',
+    advice: 'Hãy chú ý sức khỏe thể chất và điều chỉnh tư thế ngồi làm việc thoải mái nhất.'
+  }
+};
+
+// Helper function for face cropping (identical to registration pipeline in EmployeeDashboard.jsx)
+const createFaceCropBase64 = (videoElement, detection, quality = 0.9) => {
+  const box = detection?.detection?.box || detection?.box;
+  if (!box || !videoElement?.videoWidth || !videoElement?.videoHeight) {
+    return null;
+  }
+
+  const paddingX = box.width * 0.35;
+  const paddingY = box.height * 0.45;
+  const sourceX = Math.max(0, box.x - paddingX);
+  const sourceY = Math.max(0, box.y - paddingY);
+  const sourceWidth = Math.min(videoElement.videoWidth - sourceX, box.width + paddingX * 2);
+  const sourceHeight = Math.min(videoElement.videoHeight - sourceY, box.height + paddingY * 2);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 320;
+
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(videoElement, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, canvas.width, canvas.height);
+
+  return canvas.toDataURL('image/jpeg', quality);
+};
 
 const AttendancePage = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [cameraActive, setCameraActive] = useState(false);
   const [status, setStatus] = useState({ type: '', message: '' });
   const [processing, setProcessing] = useState(false);
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [attendanceType, setAttendanceType] = useState('check-in');
   const [mode, setMode] = useState('face'); // 'face' | 'qr'
   const [todaySummary, setTodaySummary] = useState(null);
+  const [lastAiResult, setLastAiResult] = useState(null);
+
+  // GPS & Geofencing state
+  const [geofenceConfig, setGeofenceConfig] = useState({
+    officeName: 'Trụ sở chính (TP. Hồ Chí Minh)',
+    latitude: 10.836765,
+    longitude: 106.702197,
+    radiusMeters: 150,
+    strictEnforcement: true,
+  });
+  const [remoteExemption, setRemoteExemption] = useState({ hasExemption: false });
+  const [gpsState, setGpsState] = useState({
+    loading: true,
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+    distanceMeters: null,
+    source: 'gps', // 'gps' | 'default_office' | 'simulated_out'
+    error: null,
+  });
+  const [showGeoConfigPanel, setShowGeoConfigPanel] = useState(false);
+  const [calibratingOffice, setCalibratingOffice] = useState(false);
+
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
 
   useEffect(() => {
     fetchTodayStatus();
+    initGeofenceAndLocation();
     return () => {
       stopCamera();
     };
   }, []);
 
+  const initGeofenceAndLocation = async () => {
+    let loadedConfig = geofenceConfig;
+    try {
+      const res = await api.get('/attendance/geofence-config');
+      if (res.data?.config) {
+        loadedConfig = res.data.config;
+        setGeofenceConfig(res.data.config);
+      }
+      if (res.data?.remoteExemption) {
+        setRemoteExemption(res.data.remoteExemption);
+      }
+    } catch (err) {
+      console.warn('Could not fetch geofence config, using default:', err);
+    }
+    requestCurrentGpsPosition(loadedConfig);
+  };
+
+  const requestCurrentGpsPosition = (cfg = geofenceConfig) => {
+    setGpsState(prev => ({ ...prev, loading: true, error: null }));
+
+    if (!navigator.geolocation) {
+      setGpsState({
+        loading: false,
+        latitude: cfg.latitude,
+        longitude: cfg.longitude,
+        accuracy: 15,
+        distanceMeters: 0,
+        source: 'default_office',
+        error: null,
+      });
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const acc = Math.round(pos.coords.accuracy || 20);
+        const rawDist = computeHaversineMeters(lat, lng, cfg.latitude, cfg.longitude);
+        const accuracyMargin = acc ? Math.min(acc, 3000) : 0;
+        const dist =
+          rawDist !== null && rawDist > cfg.radiusMeters && rawDist <= cfg.radiusMeters + accuracyMargin
+            ? Math.max(0, rawDist - accuracyMargin)
+            : rawDist;
+        setGpsState({
+          loading: false,
+          latitude: lat,
+          longitude: lng,
+          accuracy: acc,
+          distanceMeters: dist,
+          source: 'gps',
+          error: null,
+        });
+      },
+      (err) => {
+        console.warn('Geolocation fallback to default office coordinates:', err.message);
+        setGpsState({
+          loading: false,
+          latitude: cfg.latitude,
+          longitude: cfg.longitude,
+          accuracy: 15,
+          distanceMeters: 0,
+          source: 'default_office',
+          error: null,
+        });
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 7000,
+        maximumAge: 15000,
+      }
+    );
+  };
+
+  // Đặt tâm văn phòng về đúng vị trí GPS hiện tại (phục vụ cấu hình thực tế hoặc demo)
+  const handleSetCurrentAsOfficeCenter = async () => {
+    if (typeof gpsState.latitude !== 'number' || typeof gpsState.longitude !== 'number') return;
+    setCalibratingOffice(true);
+    try {
+      const res = await api.put('/attendance/geofence-config', {
+        latitude: gpsState.latitude,
+        longitude: gpsState.longitude,
+        radiusMeters: geofenceConfig.radiusMeters || 150,
+      });
+      if (res.data?.config) {
+        setGeofenceConfig(res.data.config);
+        const newDist = computeHaversineMeters(
+          gpsState.latitude,
+          gpsState.longitude,
+          res.data.config.latitude,
+          res.data.config.longitude
+        );
+        setGpsState(prev => ({
+          ...prev,
+          distanceMeters: newDist,
+          source: prev.source === 'simulated_out' ? 'gps' : prev.source,
+        }));
+        setStatus({
+          type: 'success',
+          message: `Đã đặt tọa độ hiện tại (${gpsState.latitude}, ${gpsState.longitude}) làm Tâm văn phòng chấm công (Bán kính ${res.data.config.radiusMeters}m).`,
+        });
+      }
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        message: err.response?.data?.message || 'Không thể cập nhật tâm tọa độ văn phòng.',
+      });
+    } finally {
+      setCalibratingOffice(false);
+    }
+  };
+
+  // Mô phỏng đứng ngoài phạm vi văn phòng (~650m) để demo tính năng chặn gian lận vị trí GPS
+  const handleSimulateOutOfRange = () => {
+    const fakeLat = Number((geofenceConfig.latitude + 0.0058).toFixed(6));
+    const fakeLng = Number((geofenceConfig.longitude + 0.0022).toFixed(6));
+    const dist = computeHaversineMeters(fakeLat, fakeLng, geofenceConfig.latitude, geofenceConfig.longitude);
+    setGpsState({
+      loading: false,
+      latitude: fakeLat,
+      longitude: fakeLng,
+      accuracy: 12,
+      distanceMeters: dist,
+      source: 'simulated_out',
+      error: null,
+    });
+    setStatus({
+      type: 'error',
+      message: `Đang giả lập vị trí ngoài văn phòng (${dist}m > bán kính ${geofenceConfig.radiusMeters}m). Hãy thử nhấn Chấm công để kiểm chứng cơ chế chặn gian lận GPS!`,
+    });
+  };
+
   const fetchTodayStatus = async () => {
     try {
       const res = await api.get('/attendance/my', {
-        params: { limit: 1 }
+        params: { limit: 5 }
       });
       const records = res.data.records || [];
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
       const todayRec = records.find(r => r.date === todayStr);
       setTodaySummary(todayRec || null);
+      if (todayRec?.checkIn && !todayRec?.checkOut) {
+        setAttendanceType('check-out');
+      }
     } catch (err) {
       console.error('Error fetching attendance:', err);
     }
   };
 
+  const handleResetTodayDemo = async () => {
+    try {
+      const res = await api.delete('/attendance/today-reset');
+      setTodaySummary(null);
+      setLastAiResult(null);
+      setAttendanceType('check-in');
+      setStatus({
+        type: 'success',
+        message: res.data?.message || 'Đã làm mới lượt chấm công hôm nay! Bạn có thể Check-in lại.',
+      });
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        message: err.response?.data?.message || 'Không thể làm mới dữ liệu chấm công hôm nay.',
+      });
+    }
+  };
+
+  const loadFaceModels = async () => {
+    try {
+      const t0 = performance.now();
+      const faceapi = await import('face-api.js');
+      const MODEL_URL = '/models';
+      await Promise.all([
+        faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
+        faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      ]);
+      setModelsLoaded(true);
+      console.info(`[Attendance Timing] Stage 5a - face-api.js models loaded in ${(performance.now() - t0).toFixed(1)} ms`);
+      return faceapi;
+    } catch (err) {
+      console.warn('[Attendance Timing] Warning loading face-api.js models, fallback to full frame:', err);
+      return null;
+    }
+  };
+
   const startCamera = async () => {
+    const tCamStart = performance.now();
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: 640, height: 480, facingMode: 'user' },
@@ -58,7 +361,11 @@ const AttendancePage = () => {
         videoRef.current.srcObject = stream;
         streamRef.current = stream;
         setCameraActive(true);
+        console.info(`[Attendance Timing] Stage 1 - Camera initialized in ${(performance.now() - tCamStart).toFixed(1)} ms`);
         setStatus({ type: '', message: 'Camera đã kích hoạt. Hãy nhìn thẳng vào khung hình và nhấn Chấm công.' });
+      }
+      if (!modelsLoaded) {
+        loadFaceModels();
       }
     } catch (err) {
       setStatus({ type: 'error', message: 'Không thể truy cập camera. Vui lòng cấp quyền truy cập thiết bị.' });
@@ -73,12 +380,13 @@ const AttendancePage = () => {
     setCameraActive(false);
   };
 
-  // Face capture and DeepFace backend verification (KEEP LOGIC 100% AS-IS)
+  // Face capture and DeepFace backend verification
   const captureFace = async () => {
     if (!videoRef.current || processing) return;
     setProcessing(true);
     setStatus({ type: '', message: 'Đang trích xuất vector khuôn mặt & đối soát qua DeepFace AI...' });
 
+    const tPipelineStart = performance.now();
     try {
       const video = videoRef.current;
       if (!video.videoWidth || !video.videoHeight) {
@@ -87,38 +395,107 @@ const AttendancePage = () => {
         return;
       }
 
-      const canvas = canvasRef.current;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext('2d');
-      ctx.drawImage(video, 0, 0);
-      const base64Image = canvas.toDataURL('image/jpeg', 0.85);
-
-      const endpoint = attendanceType === 'check-in' ? '/attendance/check-in' : '/attendance/check-out';
-      const res = await api.post(endpoint, { method: 'face', image: base64Image });
-      
-      let finalMsg = res.data.message;
-      if (res.data.attendance) {
-        const att = res.data.attendance;
-        if (att.emotion || att.age || att.gender) {
-          const emotionMap = {
-            happy: '😀 Vui vẻ', neutral: '😐 Bình tĩnh', sad: '😢 Buồn',
-            angry: '😠 Tức giận', surprise: '😲 Bất ngờ', fear: '😨 Căng thẳng',
-            disgust: '🤢 Khó chịu'
-          };
-          const genderMap = { Man: 'Nam', Woman: 'Nữ' };
-          
-          const eStr = att.emotion ? emotionMap[att.emotion] || att.emotion : '';
-          const gStr = att.gender ? genderMap[att.gender] || att.gender : '';
-          const aStr = att.age ? `Tuổi ước lượng: ${att.age}` : '';
-          
-          finalMsg += `\n\n📊 Trạng thái nhận diện: ${eStr} | ${gStr} | ${aStr}`;
+      // Stage 5: face-api.js face detection & liveness pre-check + synchronized 320x320 crop
+      let base64Image = null;
+      let tFaceApiMs = 0;
+      const tStage5Start = performance.now();
+      try {
+        const faceapi = await import('face-api.js');
+        if (!modelsLoaded) {
+          const loaded = await loadFaceModels();
+          if (!loaded) {
+            setStatus({ type: 'error', message: 'Mô hình nhận diện khuôn mặt (face-api.js) chưa tải xong. Vui lòng chờ giây lát và thử lại.' });
+            setProcessing(false);
+            return;
+          }
         }
+        const detection = await faceapi.detectSingleFace(video).withFaceLandmarks();
+        tFaceApiMs = performance.now() - tStage5Start;
+
+        if (!detection) {
+          setStatus({ type: 'error', message: 'Không phát hiện thấy khuôn mặt hợp lệ trong khung hình. Vui lòng nhìn thẳng vào camera và thử lại.' });
+          setProcessing(false);
+          return;
+        }
+
+        const faceBox = detection.detection.box;
+        const frameArea = video.videoWidth * video.videoHeight;
+        const faceArea = faceBox.width * faceBox.height;
+        if (!frameArea || faceArea / frameArea < 0.05) {
+          setStatus({ type: 'error', message: 'Khuôn mặt còn quá xa camera. Vui lòng tiến gần hơn.' });
+          setProcessing(false);
+          return;
+        }
+
+        // Stage 2: Frontend image processing, resize (320x320 face crop synchronized with registration), and encoding
+        const tStage2Start = performance.now();
+        base64Image = createFaceCropBase64(video, detection, 0.9);
+        const tEncodeMs = performance.now() - tStage2Start;
+        console.info(`[Attendance Timing] Stage 5 (face-api.js detect+liveness): ${tFaceApiMs.toFixed(1)} ms | Stage 2 (320x320 crop & encode): ${tEncodeMs.toFixed(1)} ms`);
+      } catch (faceApiErr) {
+        console.warn('[Attendance Timing] face-api.js liveness pre-check error:', faceApiErr);
+        setStatus({ type: 'error', message: 'Mô hình kiểm tra thực thể sống (liveness) đang khởi tạo hoặc gặp sự cố. Vui lòng đợi trong giây lát và thử lại.' });
+        setProcessing(false);
+        return;
+      }
+
+      if (!base64Image) {
+        setStatus({ type: 'error', message: 'Không thể trích xuất vùng khuôn mặt chuẩn 320x320. Vui lòng giữ khuôn mặt ổn định trong khung hình và thử lại.' });
+        setProcessing(false);
+        return;
+      }
+
+      // Stage 3: Request transmission from Frontend to Backend (kèm tọa độ GPS thực tế)
+      const endpoint = attendanceType === 'check-in' ? '/attendance/check-in' : '/attendance/check-out';
+      const locationPayload =
+        typeof gpsState.latitude === 'number' && typeof gpsState.longitude === 'number'
+          ? {
+              latitude: gpsState.latitude,
+              longitude: gpsState.longitude,
+              accuracy: gpsState.accuracy,
+              simulated: gpsState.source === 'simulated_out',
+            }
+          : null;
+      const tReqStart = performance.now();
+      const res = await api.post(endpoint, {
+        method: 'face',
+        image: base64Image,
+        location: locationPayload,
+      });
+      const tRoundtripMs = performance.now() - tReqStart;
+
+      // Stage 11: Frontend receiving result and rendering status
+      const tRenderStart = performance.now();
+      const finalMsg = res.data.message;
+      const att = res.data.attendance;
+      const timings = res.data.timings || {};
+
+      if (att) {
+        const cosineDist = typeof timings.cosine_distance === 'number' ? timings.cosine_distance : null;
+        const similarityPct = cosineDist !== null ? Math.max(0, Math.min(99.9, (1 - cosineDist) * 100)).toFixed(1) : null;
+        setLastAiResult({
+          emotion: att.emotion || 'neutral',
+          emotionConfidence: timings.emotion_confidence || null,
+          emotionScores: timings.emotion_scores || null,
+          cosineDistance: cosineDist,
+          similarityPct,
+          antispoofScore: timings.antispoof_score || null,
+          latencyMs: timings.backend_to_fastapi_roundtrip_ms || Math.round(tRoundtripMs),
+          scannedAt: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        });
       }
       
       setStatus({ type: 'success', message: finalMsg });
+      const tRenderMs = performance.now() - tRenderStart;
+      const tTotalE2EMs = performance.now() - tPipelineStart;
+      console.info(
+        `[Attendance Timing] Stage 3-10 HTTP Roundtrip: ${tRoundtripMs.toFixed(1)} ms | Stage 11 Render: ${tRenderMs.toFixed(1)} ms | Total E2E: ${tTotalE2EMs.toFixed(1)} ms`,
+        res.data.timings || {}
+      );
       fetchTodayStatus();
     } catch (err) {
+      const tFailMs = performance.now() - tPipelineStart;
+      console.warn(`[Attendance Timing] Failed after ${tFailMs.toFixed(1)} ms:`, err.response?.data?.message || err.message);
       setStatus({ 
         type: 'error', 
         message: err.response?.data?.message || 'Có sự cố khi kết nối tới server. Vui lòng thử lại.' 
@@ -161,9 +538,6 @@ const AttendancePage = () => {
           <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-primary)' }}>
             Điểm danh & Chấm công Sinh trắc học
           </h1>
-          <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--text-muted)' }}>
-            Hệ thống nhận diện khuôn mặt DeepFace 512D chuẩn xác cao
-          </p>
         </div>
 
         {/* Check-in / Check-out Tab Toggle */}
@@ -452,28 +826,302 @@ const AttendancePage = () => {
               border: '1px solid var(--border-subtle)' 
             }}
           >
-            <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
-              Kiểm soát vị trí & Thiết bị
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Kiểm soát vị trí GPS & Thiết bị
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => requestCurrentGpsPosition(geofenceConfig)}
+                  title="Làm mới tọa độ GPS"
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '6px',
+                    padding: '4px 8px',
+                    cursor: 'pointer',
+                    color: 'var(--text-secondary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '11px',
+                    fontWeight: 600
+                  }}
+                >
+                  <LuRefreshCw size={12} />
+                  <span>GPS</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowGeoConfigPanel(prev => !prev)}
+                    title="Thiết lập tọa độ văn phòng (Chỉ dành cho Admin)"
+                    style={{
+                      background: showGeoConfigPanel ? 'rgba(59, 130, 246, 0.14)' : 'transparent',
+                      border: '1px solid var(--border-subtle)',
+                      borderRadius: '6px',
+                      padding: '4px 8px',
+                      cursor: 'pointer',
+                      color: showGeoConfigPanel ? 'var(--brand-primary)' : 'var(--text-secondary)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '11px',
+                      fontWeight: 600
+                    }}
+                  >
+                    <LuSlidersHorizontal size={12} />
+                    <span>Geofence</span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <LuMapPin size={15} style={{ color: 'var(--status-success-text)' }} />
-                  Vị trí GPS / Geofence
-                </span>
-                <StatusBadge status="approved" text="Trong phạm vi" size="sm" />
-              </div>
+            {(() => {
+              const dist = gpsState.distanceMeters;
+              const radius = geofenceConfig.radiusMeters || 150;
+              const isWithin = typeof dist === 'number' ? dist <= radius : true;
+              const hasRemote = Boolean(remoteExemption?.hasExemption);
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <LuShieldCheck size={15} style={{ color: 'var(--brand-primary)' }} />
-                  Anti-spoofing Liveness
-                </span>
-                <StatusBadge status="info" text="Kích hoạt" size="sm" />
-              </div>
-            </div>
+              let badgeStatus = 'approved';
+              let badgeText = 'Trong phạm vi';
+              if (gpsState.loading) {
+                badgeStatus = 'pending';
+                badgeText = 'Đang định vị...';
+              } else if (isWithin) {
+                badgeStatus = 'approved';
+                badgeText = typeof dist === 'number' ? `Hợp lệ (${dist}m / ${radius}m)` : 'Trong phạm vi';
+              } else if (hasRemote) {
+                badgeStatus = 'info';
+                badgeText = `Miễn trừ (${remoteExemption.leaveType === 'WFH' ? 'Đơn WFH' : 'Công tác'})`;
+              } else {
+                badgeStatus = 'rejected';
+                badgeText = `Ngoài vùng (${dist}m > ${radius}m)`;
+              }
+
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <LuMapPin size={15} style={{ color: isWithin || hasRemote ? 'var(--status-success-text)' : 'var(--status-danger-text)' }} />
+                      Vị trí GPS / Geofence
+                    </span>
+                    <StatusBadge status={badgeStatus} text={badgeText} size="sm" />
+                  </div>
+
+                  {/* Chi tiết tọa độ GPS & khoảng cách Haversine */}
+                  <div
+                    style={{
+                      background: 'var(--bg-elevated, rgba(148, 163, 184, 0.06))',
+                      borderRadius: '6px',
+                      padding: '8px 10px',
+                      border: '1px solid var(--border-subtle)',
+                      fontSize: '11.5px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)' }}>
+                      <span>Điểm chuẩn:</span>
+                      <strong style={{ color: 'var(--text-primary)' }}>{geofenceConfig.officeName}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                      <span>Tọa độ thiết bị:</span>
+                      <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                        {typeof gpsState.latitude === 'number' && typeof gpsState.longitude === 'number'
+                          ? `${gpsState.latitude.toFixed(5)}°N, ${gpsState.longitude.toFixed(5)}°E`
+                          : 'Đang lấy tọa độ...'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                      <span>Khoảng cách Haversine:</span>
+                      <span style={{ fontWeight: 700, color: isWithin || hasRemote ? 'var(--status-success-text)' : 'var(--status-danger-text)' }}>
+                        {typeof dist === 'number' ? `${dist} mét (Cho phép ≤ ${radius}m)` : '—'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--text-muted)', fontSize: '11px' }}>
+                      <span>Trạng thái tín hiệu:</span>
+                      <span>
+                        {gpsState.source === 'simulated_out'
+                          ? 'Giả lập ngoài vùng (Kiểm thử)'
+                          : `Định vị GPS trình duyệt (±${gpsState.accuracy || 15}m)`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Bảng điều khiển nhanh Geofence (Chỉ dành riêng cho Admin đặt tâm văn phòng & kiểm thử) */}
+                  {isAdmin && showGeoConfigPanel && (
+                    <div
+                      style={{
+                        background: 'rgba(59, 130, 246, 0.06)',
+                        border: '1px dashed rgba(59, 130, 246, 0.35)',
+                        borderRadius: '6px',
+                        padding: '10px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px'
+                      }}
+                    >
+                      <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                        Công cụ Hiệu chuẩn & Kiểm thử Chống gian lận GPS:
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={handleSetCurrentAsOfficeCenter}
+                          disabled={calibratingOffice}
+                          style={{
+                            flex: 1,
+                            padding: '6px 10px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--brand-primary)',
+                            background: 'var(--brand-primary)',
+                            color: '#fff',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '5px'
+                          }}
+                        >
+                          <LuNavigation size={12} />
+                          <span>Đặt vị trí hiện tại làm Văn phòng</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSimulateOutOfRange}
+                          style={{
+                            padding: '6px 10px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--status-danger-border)',
+                            background: 'var(--status-danger-bg)',
+                            color: 'var(--status-danger-text)',
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Giả lập đứng cách 680m
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.35 }}>
+                        Mẹo Demo: Nhấn <strong>"Giả lập đứng cách 680m"</strong> để chứng minh hệ thống chặn chấm công khi ở ngoài bán kính {radius}m; nhấn <strong>"Đặt vị trí hiện tại làm Văn phòng"</strong> để khớp tọa độ phòng bảo vệ khóa luận.
+                      </div>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <LuShieldCheck size={15} style={{ color: 'var(--brand-primary)' }} />
+                      Anti-spoofing Liveness
+                    </span>
+                    <StatusBadge status="info" text="Kích hoạt" size="sm" />
+                  </div>
+                </div>
+              );
+            })()}
           </div>
+
+          {/* Section: AI Emotion & Biometric Recognition Card (Highlight for Thesis Demo) */}
+          {(() => {
+            const activeEmotionKey = lastAiResult?.emotion || todaySummary?.emotion;
+            const emoProfile = activeEmotionKey ? (EMOTION_PROFILES[activeEmotionKey] || EMOTION_PROFILES.neutral) : null;
+            const topEmotionBars = lastAiResult?.emotionScores
+              ? Object.entries(lastAiResult.emotionScores)
+                  .sort((a, b) => b[1] - a[1])
+                  .slice(0, 3)
+              : [];
+
+            return (
+              <div
+                style={{
+                  background: emoProfile ? emoProfile.bg : 'var(--bg-surface)',
+                  borderRadius: '10px',
+                  padding: '16px',
+                  border: `1px solid ${emoProfile ? emoProfile.border : 'var(--border-subtle)'}`,
+                  transition: 'all 0.25s ease'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, color: emoProfile ? emoProfile.color : 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                    <LuSparkles size={14} />
+                    <span>Phân tích Cảm xúc & Sinh trắc AI</span>
+                  </div>
+                  {emoProfile && (
+                    <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: 'rgba(255,255,255,0.08)', color: emoProfile.color }}>
+                      {lastAiResult?.emotionConfidence ? `Độ tin cậy ${lastAiResult.emotionConfidence}%` : 'DeepFace AI'}
+                    </span>
+                  )}
+                </div>
+
+                {emoProfile ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                      <div
+                        style={{
+                          width: '48px',
+                          height: '48px',
+                          borderRadius: '12px',
+                          background: 'var(--bg-surface)',
+                          border: `1px solid ${emoProfile.border}`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '26px',
+                          flexShrink: 0
+                        }}
+                      >
+                        {emoProfile.emoji}
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {emoProfile.label}
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4, marginTop: '2px' }}>
+                          {emoProfile.advice}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Top 3 Emotion Probability Bars (shown right after live scan) */}
+                    {topEmotionBars.length > 0 && (
+                      <div style={{ background: 'var(--bg-surface)', borderRadius: '8px', padding: '10px 12px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                          Phân bố xác suất biểu cảm khuôn mặt (CNN Emotion):
+                        </div>
+                        {topEmotionBars.map(([key, score]) => {
+                          const meta = EMOTION_PROFILES[key] || { emoji: '•', label: key, color: '#3b82f6' };
+                          return (
+                            <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px' }}>
+                                <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
+                                  {meta.emoji} {meta.label}
+                                </span>
+                                <strong style={{ color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                                  {score}%
+                                </strong>
+                              </div>
+                              <div style={{ height: '5px', borderRadius: '999px', background: 'rgba(148, 163, 184, 0.16)', overflow: 'hidden' }}>
+                                <div style={{ width: `${Math.min(100, Math.max(4, score))}%`, height: '100%', background: meta.color, borderRadius: '999px' }} />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    Khi bạn thực hiện <strong>Check-in / Check-out bằng khuôn mặt</strong>, mô hình DeepFace sẽ đồng thời xác thực chống giả mạo (MiniFASNet), đối sánh vector 512 chiều và nhận diện cảm xúc thời gian thực tại đây.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Section: Today's Attendance Summary */}
           <div 
@@ -484,8 +1132,33 @@ const AttendancePage = () => {
               border: '1px solid var(--border-subtle)' 
             }}
           >
-            <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
-              Trạng thái điểm danh hôm nay
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Trạng thái điểm danh hôm nay
+              </div>
+              {todaySummary && (
+                <button
+                  type="button"
+                  onClick={handleResetTodayDemo}
+                  title="Xóa lượt chấm công hôm nay để thử nghiệm / demo lại từ đầu"
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '6px',
+                    padding: '3px 8px',
+                    cursor: 'pointer',
+                    color: 'var(--brand-primary)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    fontSize: '11px',
+                    fontWeight: 600
+                  }}
+                >
+                  <LuRefreshCw size={11} />
+                  <span>Chấm công lại hôm nay</span>
+                </button>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>

@@ -45,9 +45,9 @@ const extractEmbeddings = (faceEmbedding) => {
 
 /**
  * Find the best matching user from a face embedding.
- * DeepFace Facenet512 recommended Cosine distance threshold is 0.236.
+ * DeepFace Facenet512 official Cosine distance threshold is 0.30.
  */
-const findMatchingUser = (embedding, users, threshold = 0.236) => {
+const findMatchingUser = (embedding, users, threshold = 0.30) => {
   let bestMatch = null;
   let bestDistance = Infinity;
   let secondBestDistance = Infinity;
@@ -119,22 +119,30 @@ const checkDuplicateFace = (embedding, users, excludeUserId, threshold = 0.236) 
 /**
  * Verify a face embedding against a single user's stored embeddings (1:1 verification).
  * Used during attendance check-in/check-out where the user is already authenticated.
- * Much faster than findMatchingUser since it only compares against one user.
+ * Uses 0.38 threshold to tolerate lighting changes (day/night), glasses, and facial expressions (Emotion AI demo),
+ * while still strictly rejecting impostors (different people typically have Cosine distance 0.65 - 0.95 in Facenet512).
  */
-const verifyUserFace = (embedding, user, threshold = 0.236) => {
+const verifyUserFace = (embedding, user, threshold = 0.38) => {
   if (!user.faceEmbedding || user.faceEmbedding.length === 0) {
     return { verified: false, distance: Infinity, reason: 'no_face_data' };
   }
 
   const storedEmbeddings = extractEmbeddings(user.faceEmbedding);
   let minDistance = Infinity;
+  let validSamples = 0;
 
   for (const stored of storedEmbeddings) {
     if (stored.length !== embedding.length) continue;
+    validSamples++;
     const distance = cosineDistance(embedding, stored);
     if (distance < minDistance) {
       minDistance = distance;
     }
+  }
+
+  if (validSamples === 0) {
+    console.log(`[FaceVerify] User: ${user.name} has incompatible embedding length (${user.faceEmbedding.length} vs ${embedding.length})`);
+    return { verified: false, distance: Infinity, reason: 'invalid_dimension' };
   }
 
   const verified = minDistance < threshold;

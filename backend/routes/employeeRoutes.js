@@ -7,19 +7,21 @@ const {
   deleteEmployee,
   updateFaceEmbedding,
   deleteFaceEmbedding,
+  toggleLockEmployee,
 } = require('../controllers/employeeController');
-const { protect, adminOnly, adminOrManager } = require('../middleware/authMiddleware');
+const { protect, adminOnly, adminOrManager, adminOrHR } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
 router.use(protect); // All routes require auth
 
-router.get('/', getEmployees);
-router.get('/:id', getEmployee);
-router.post('/', adminOnly, createEmployee);
-router.put('/:id', adminOnly, updateEmployee);
+router.get('/', adminOrManager, getEmployees);
+router.get('/:id', adminOrManager, getEmployee);
+router.post('/', adminOrHR, createEmployee);
+router.put('/:id', adminOrHR, updateEmployee);
 router.delete('/:id', adminOnly, deleteEmployee);
-router.put('/:id/face', adminOnly, updateFaceEmbedding);
-router.delete('/:id/face', adminOnly, deleteFaceEmbedding);
+router.put('/:id/face', adminOrHR, updateFaceEmbedding);
+router.delete('/:id/face', adminOrHR, deleteFaceEmbedding);
+router.post('/:id/lock', adminOnly, toggleLockEmployee);
 
 module.exports = router;

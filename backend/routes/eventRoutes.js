@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, adminOnly } = require('../middleware/authMiddleware');
+const { protect, adminOrManager, adminOrHR } = require('../middleware/authMiddleware');
 const {
   createEvent,
   getAllEvents,
@@ -8,16 +8,16 @@ const {
   deleteEvent
 } = require('../controllers/eventController');
 
-// All authenticated users can get their specific events
+// All authenticated users can get their specific events; Admin and Managers can create events
 router.route('/')
   .get(protect, getUserEvents)
-  .post(protect, adminOnly, createEvent);
+  .post(protect, adminOrManager, createEvent);
 
-// Admin routes
+// Admin / HR routes
 router.route('/all')
-  .get(protect, adminOnly, getAllEvents);
+  .get(protect, adminOrHR, getAllEvents);
 
 router.route('/:id')
-  .delete(protect, adminOnly, deleteEvent);
+  .delete(protect, adminOrManager, deleteEvent);
 
 module.exports = router;

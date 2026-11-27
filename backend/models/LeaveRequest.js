@@ -12,13 +12,14 @@ const leaveRequestSchema = new mongoose.Schema({
   },
   leaveType: {
     type: String,
+    enum: ['Annual Leave', 'Sick Leave', 'Unpaid Leave', 'Maternity', 'Late/Early Permission', 'Business Trip', 'WFH', 'Other'],
     required: true,
   },
   isPaid: {
     type: Boolean,
     default: true,
   },
-  days: {
+  totalDays: {
     type: Number,
     required: true,
   },
@@ -36,15 +37,23 @@ const leaveRequestSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['pending', 'approved', 'rejected'],
+    enum: ['pending', 'approved', 'rejected', 'cancelled'],
     default: 'pending',
   },
-  approver: {
+  approverId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     default: null,
   },
-  comment: {
+  approvedAt: {
+    type: Date,
+    default: null,
+  },
+  rejectedAt: {
+    type: Date,
+    default: null,
+  },
+  rejectionReason: {
     type: String,
     default: '',
   }

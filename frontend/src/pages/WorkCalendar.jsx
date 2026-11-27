@@ -19,8 +19,10 @@ const WorkCalendar = () => {
   const { user } = useAuth();
   const deptName = typeof user?.department === 'object' ? user?.department?.name : user?.department;
   const isHR = user?.role === 'admin' || user?.permissions?.includes('manage_hr') || (user?.role === 'manager' && (deptName === 'HR' || deptName?.toLowerCase()?.includes('hr') || deptName?.toLowerCase()?.includes('nhân sự')));
+  const canCreateEvent = isHR || user?.role === 'manager';
 
   const [events, setEvents] = useState([]);
+  const [weeklySchedules, setWeeklySchedules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [currentDate, setCurrentDate] = useState(new Date());
   
@@ -35,7 +37,7 @@ const WorkCalendar = () => {
     title: '',
     description: '',
     date: '',
-    target: 'All'
+    target: isHR ? 'All' : (deptName || 'All')
   });
 
   const MONTH_NAMES = [
@@ -47,7 +49,17 @@ const WorkCalendar = () => {
 
   useEffect(() => {
     fetchEvents();
+    fetchWeeklySchedules();
   }, [currentDate, user]);
+
+  const fetchWeeklySchedules = async () => {
+    try {
+      const res = await api.get('/work-schedules');
+      setWeeklySchedules(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error('Error fetching weekly schedules:', err);
+    }
+  };
 
   const fetchEvents = async () => {
     try {
@@ -267,18 +279,92 @@ const WorkCalendar = () => {
           </p>
         </div>
 
-        {isHR && (
+        {canCreateEvent && (
           <button 
             type="button"
             className="btn btn-primary"
-            onClick={() => setShowCreateModal(true)}
+            onClick={() => {
+              setFormData({
+                title: '',
+                description: '',
+                date: new Date().toISOString().split('T')[0],
+                target: isHR ? 'All' : (deptName || 'All')
+              });
+              setShowCreateModal(true);
+            }}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', fontSize: '13px' }}
           >
             <LuPlus size={16} />
-            <span>Tạo sự kiện mới</span>
+            <span>{isHR ? 'Tạo lịch / sự kiện mới' : `Tạo lịch phòng ${deptName || 'ban'}`}</span>
           </button>
         )}
       </div>
+
+      {/* 1.5. Fixed Weekly Work Schedule Strip (Cấu hình ca làm việc tiêu chuẩn trong tuần) */}
+      {weeklySchedules.length > 0 && (
+        <div
+          style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: '10px',
+            padding: '14px 16px',
+            marginBottom: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <LuSparkles size={14} style={{ color: 'var(--brand-primary)' }} />
+              <span>Khung giờ làm việc cố định trong tuần (Áp dụng toàn hệ thống)</span>
+            </div>
+            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontWeight: 500 }}>
+              Tự động đồng bộ với trạm chấm công AI
+            </span>
+          </div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))',
+              gap: '8px',
+            }}
+          >
+            {weeklySchedules.map((day) => {
+              const isOff = day.isOff || !day.isWorkingDay;
+              const isHalf = day.isHalfDay;
+              const isTodayDay = new Date().getDay() === day.dayOfWeek;
+              return (
+                <div
+                  key={day.dayOfWeek}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    border: isTodayDay ? '1.5px solid var(--brand-primary)' : '1px solid var(--border-subtle)',
+                    background: isTodayDay ? 'rgba(37, 99, 235, 0.06)' : 'var(--bg-elevated)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px' }}>
+                    <strong style={{ fontSize: '12px', color: 'var(--text-primary)' }}>{day.dayName}</strong>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background: isOff ? 'rgba(239, 68, 68, 0.12)' : isHalf ? 'rgba(245, 158, 11, 0.12)' : 'rgba(16, 185, 129, 0.12)',
+                        color: isOff ? '#ef4444' : isHalf ? '#d97706' : '#10b981',
+                      }}
+                    >
+                      {isOff ? 'Nghỉ OFF' : `${day.workdayValue || 1} công`}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '12px', fontWeight: 600, color: isOff ? 'var(--text-muted)' : 'var(--brand-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                    {isOff ? 'Ngày nghỉ tuần' : `${day.startTime} – ${day.endTime}`}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* 2. Operational 1-Line Stat Strip */}
       <div 
@@ -469,17 +555,26 @@ const WorkCalendar = () => {
               <label className="form-label" style={{ display: 'block', marginBottom: '6px', fontWeight: 600, fontSize: '12px', color: 'var(--text-secondary)' }}>
                 Đối tượng tham gia
               </label>
-              <select 
-                className="form-select" 
-                value={formData.target}
-                onChange={(e) => setFormData({ ...formData, target: e.target.value })}
-              >
-                <option value="All">Toàn công ty (All)</option>
-                <option value="IT">Phòng IT</option>
-                <option value="HR">Phòng HR</option>
-                <option value="Accounting">Phòng Kế toán</option>
-                <option value="Marketing">Phòng Marketing</option>
-              </select>
+              {isHR ? (
+                <select 
+                  className="form-select" 
+                  value={formData.target}
+                  onChange={(e) => setFormData({ ...formData, target: e.target.value })}
+                >
+                  <option value="All">Toàn công ty (All)</option>
+                  <option value="IT">Phòng IT</option>
+                  <option value="HR">Phòng HR</option>
+                  <option value="Accounting">Phòng Kế toán</option>
+                  <option value="Marketing">Phòng Marketing</option>
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  className="form-input"
+                  value={`Phòng ${deptName || 'Bộ phận'}`}
+                  disabled
+                />
+              )}
             </div>
           </div>
 
@@ -538,8 +633,8 @@ const WorkCalendar = () => {
               {selectedEvent.description || 'Không có mô tả chi tiết.'}
             </div>
 
-            <div style={{ display: 'flex', justifyContent: isHR ? 'space-between' : 'flex-end', alignItems: 'center' }}>
-              {isHR && (
+            <div style={{ display: 'flex', justifyContent: (isHR || String(selectedEvent.createdBy?._id || selectedEvent.createdBy) === String(user?._id)) ? 'space-between' : 'flex-end', alignItems: 'center' }}>
+              {(isHR || String(selectedEvent.createdBy?._id || selectedEvent.createdBy) === String(user?._id)) && (
                 <button 
                   type="button" 
                   className="btn btn-danger"

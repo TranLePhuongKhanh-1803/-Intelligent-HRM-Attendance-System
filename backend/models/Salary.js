@@ -24,31 +24,43 @@ const salarySchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
-  workDays: {
-    type: Number,
-    default: 22,
-  },
-  actualDays: {
+  standardWorkDays: {
     type: Number,
     default: 0,
   },
-  lateDays: {
+  actualWorkDays: {
     type: Number,
     default: 0,
   },
-  overtimeHours: {
+  paidLeaveDays: {
     type: Number,
     default: 0,
   },
-  salaryPerDay: {
+  unpaidLeaveDays: {
     type: Number,
     default: 0,
   },
-  overtimeSalary: {
+  overtimeMinutes: {
     type: Number,
     default: 0,
   },
-  penalty: {
+  overtimePay: {
+    type: Number,
+    default: 0,
+  },
+  latePenalty: {
+    type: Number,
+    default: 0,
+  },
+  earlyLeavePenalty: {
+    type: Number,
+    default: 0,
+  },
+  insuranceDeduction: {
+    type: Number,
+    default: 0,
+  },
+  otherDeductions: {
     type: Number,
     default: 0,
   },
@@ -56,23 +68,19 @@ const salarySchema = new mongoose.Schema({
     type: Number,
     default: 0,
   },
-  taxAndInsurance: {
+  grossSalary: {
     type: Number,
     default: 0,
   },
-  totalSalary: {
-    type: Number,
-    default: 0,
-  },
-  finalSalary: {
+  netSalary: {
     type: Number,
     default: 0,
   },
   status: {
     type: String,
-    enum: ['pending', 'approved', 'paid'],
-    default: 'pending',
-  },
+    enum: ['draft', 'locked', 'published'],
+    default: 'draft',
+  }
 }, {
   timestamps: true,
 });

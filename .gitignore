@@ -21,3 +21,12 @@ __pycache__/
 
 # OS
 .DS_Store
+
+# Local thesis drafts & diagrams (do not push to production server)
+CHUONG_*.md
+SO_DO_DOMAIN_VA_CLASS.html
+*.svg
+docs/
+.agents/
+skills-lock.json
+
