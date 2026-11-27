@@ -17,27 +17,30 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           script: |
-            export NVM_DIR="$HOME/.nvm"
-            source $NVM_DIR/nvm.sh
+            export NVM_DIR="/home/khanh/.nvm"
+            [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
+            [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh"
 
-            export PATH=$PATH:/home/khanh/.nvm/versions/node/v22.22.3/bin
+            for d in /home/khanh/.nvm/versions/node/*/bin /root/.nvm/versions/node/*/bin; do
+              [ -d "$d" ] && export PATH="$d:$PATH"
+            done
+            export PATH="$PATH:/usr/local/bin:/usr/bin"
 
             cd /home/khanh/app
 
             echo "Pull latest code"
-            git pull origin main
+            git fetch origin main
+            git reset --hard origin/main
 
             echo "Backend update"
-            cd backend
+            cd /home/khanh/app/backend
             npm install
-            pm2 restart backend
-
-            echo "Deepface service update"
-            cd ../deepface_service
-            pm2 restart deepface-service
 
             echo "Frontend build"
-            cd ../frontend
+            cd /home/khanh/app/frontend
             npm install
             npm run build
-            pm2 restart frontend
+
+            echo "Restart PM2 services"
+            pm2 restart all || true
+

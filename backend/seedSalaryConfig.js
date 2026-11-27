@@ -19,7 +19,7 @@ const seedConfigs = [
 
 const seedSalaryConfigs = async () => {
   try {
-    await mongoose.connect(process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/hrm-attendance');
+    await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI);
 
     console.log('Connected to MongoDB');
     const effDate = new Date('2020-01-01T00:00:00.000Z'); // effective from a long time ago

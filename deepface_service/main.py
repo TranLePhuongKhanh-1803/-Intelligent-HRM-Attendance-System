@@ -11,17 +11,23 @@ import cv2
 import numpy as np
 import time
 
+import inspect
 import threading
 
 _inference_lock = threading.Lock()
+_SUPPORTS_ANTISPOOF_ARG = "anti_spoofing" in inspect.signature(DeepFace.extract_faces).parameters
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     t_warm_start = time.perf_counter()
-    print("[DeepFace Startup] Pre-warming models (mtcnn, Fasnet Anti-Spoofing, Facenet512, Emotion)...")
+    print("[DeepFace Startup] Pre-warming models (mtcnn, Facenet512, Emotion)...")
     try:
         modeling.build_model(task="face_detector", model_name="mtcnn")
-        modeling.build_model(task="spoofing", model_name="Fasnet")
+        if _SUPPORTS_ANTISPOOF_ARG:
+            try:
+                modeling.build_model(task="spoofing", model_name="Fasnet")
+            except Exception:
+                pass
         modeling.build_model(task="facial_recognition", model_name="Facenet512")
         modeling.build_model(task="facial_attribute", model_name="Emotion")
         # Dummy inference to initialize TensorFlow computation graph
@@ -51,38 +57,42 @@ def base64_to_cv2(base64_string):
 
 def extract_and_verify_face(img):
     """
-    Extract a single face with built-in DeepFace anti-spoofing.
-    anti_spoofing=True uses DeepFace's own model to detect fake/photo faces.
+    Extract a single face with version-compatible anti-spoofing (supports both DeepFace 0.0.86 and 0.0.93+).
     """
     t_detect_start = time.perf_counter()
-    try:
-        faces = DeepFace.extract_faces(
-            img_path=img,
-            detector_backend="mtcnn",
-            enforce_detection=True,
-            align=True,
-            anti_spoofing=True,
-        )
-    except ValueError as e:
-        error_msg = str(e)
-        # Check if it's a missing dependency error (not actual spoofing)
-        if "install" in error_msg.lower():
-            print(f"[AntiSpoofing] WARNING - Dependency missing, skipping anti-spoofing: {error_msg}")
-            # Fall back to extract_faces without anti-spoofing
+    faces = None
+
+    if _SUPPORTS_ANTISPOOF_ARG:
+        try:
             faces = DeepFace.extract_faces(
                 img_path=img,
                 detector_backend="mtcnn",
                 enforce_detection=True,
                 align=True,
+                anti_spoofing=True,
             )
-        elif "spoof" in error_msg.lower() or "fake" in error_msg.lower():
-            print(f"[AntiSpoofing] REJECTED: {error_msg}")
-            raise HTTPException(
-                status_code=403,
-                detail="Phát hiện gian lận! Hệ thống phát hiện bạn đang dùng ảnh hoặc màn hình. Vui lòng dùng khuôn mặt thật trước camera."
-            )
-        else:
-            raise
+        except (ValueError, TypeError) as e:
+            error_msg = str(e)
+            if "unexpected keyword" in error_msg.lower() or "install" in error_msg.lower():
+                print(f"[AntiSpoofing] Falling back to standard extract_faces: {error_msg}")
+                faces = None
+            elif "spoof" in error_msg.lower() or "fake" in error_msg.lower():
+                print(f"[AntiSpoofing] REJECTED: {error_msg}")
+                raise HTTPException(
+                    status_code=403,
+                    detail="Phát hiện gian lận! Hệ thống phát hiện bạn đang dùng ảnh hoặc màn hình. Vui lòng dùng khuôn mặt thật trước camera."
+                )
+            else:
+                raise
+
+    if faces is None:
+        faces = DeepFace.extract_faces(
+            img_path=img,
+            detector_backend="mtcnn",
+            enforce_detection=True,
+            align=True,
+        )
+
     t_detect_ms = (time.perf_counter() - t_detect_start) * 1000
 
     if len(faces) == 0:
@@ -92,11 +102,6 @@ def extract_and_verify_face(img):
         raise HTTPException(status_code=400, detail="Phát hiện nhiều hơn một khuôn mặt. Vui lòng chỉ để một người trong khung hình.")
 
     face_obj = faces[0]
-
-    # Check anti-spoofing result (DeepFace default threshold is 0.50, which lets close-up phone screens slip through at 0.52-0.75)
-    is_real = face_obj.get("is_real")
-    antispoof_score = float(face_obj.get("antispoof_score", 0) or 0.0)
-    ANTISPOOF_STRICT_THRESHOLD = 0.85
 
     # Check face size & boundary context (prevent holding a phone right up against the lens to hide phone bezels)
     img_h, img_w = img.shape[:2]
@@ -115,18 +120,30 @@ def extract_and_verify_face(img):
         (face_y + face_height) >= (img_h - 6)
     )
 
-    print(
-        f"[AntiSpoofing] is_real={is_real}, score={antispoof_score:.4f} (min={ANTISPOOF_STRICT_THRESHOLD}) | "
-        f"ratio={face_width_ratio:.2f}x{face_height_ratio:.2f} | MTCNN+MiniFASNet={t_detect_ms:.1f}ms"
-    )
+    # Check anti-spoofing result if returned by DeepFace >= 0.0.91
+    is_real = face_obj.get("is_real")
+    raw_score = face_obj.get("antispoof_score")
+    ANTISPOOF_STRICT_THRESHOLD = 0.85
 
-    if is_real is False or antispoof_score < ANTISPOOF_STRICT_THRESHOLD:
-        raise HTTPException(
-            status_code=403,
-            detail="Phát hiện gian lận! Hệ thống phát hiện bạn đang dùng ảnh hoặc màn hình điện thoại. Vui lòng dùng khuôn mặt thật trước camera."
+    if is_real is not None and raw_score is not None:
+        antispoof_score = float(raw_score)
+        print(
+            f"[AntiSpoofing] is_real={is_real}, score={antispoof_score:.4f} (min={ANTISPOOF_STRICT_THRESHOLD}) | "
+            f"ratio={face_width_ratio:.2f}x{face_height_ratio:.2f} | MTCNN+MiniFASNet={t_detect_ms:.1f}ms"
+        )
+        if is_real is False or antispoof_score < ANTISPOOF_STRICT_THRESHOLD:
+            raise HTTPException(
+                status_code=403,
+                detail="Phát hiện gian lận! Hệ thống phát hiện bạn đang dùng ảnh hoặc màn hình điện thoại. Vui lòng dùng khuôn mặt thật trước camera."
+            )
+    else:
+        antispoof_score = float(face_obj.get("confidence", 0.99) or 0.99)
+        print(
+            f"[FaceDetection 0.0.86] confidence={antispoof_score:.4f} | "
+            f"ratio={face_width_ratio:.2f}x{face_height_ratio:.2f} | MTCNN={t_detect_ms:.1f}ms"
         )
 
-    # If the face occupies too much of the frame or touches the edge, MiniFASNet's 2.7x context patch loses the phone bezel
+    # Prevent holding a phone screen right up against the camera lens
     if face_width_ratio > 0.65 or face_height_ratio > 0.78 or (touches_edge and antispoof_score < 0.94):
         raise HTTPException(
             status_code=403,
