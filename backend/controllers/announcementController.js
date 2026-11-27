@@ -1,4 +1,6 @@
 const Announcement = require('../models/Announcement');
+const User = require('../models/User');
+const { createNotification } = require('./notificationController');
 
 const getUserDeptName = (user) => {
   if (!user || !user.department) return '';
@@ -107,6 +109,47 @@ const createAnnouncement = async (req, res) => {
     });
 
     const populated = await Announcement.findById(announcement._id).populate('author', 'name role');
+
+    // Phát thông báo thời gian thực (Socket.IO Bell Notification + Live Dashboard Feed) tới nhân sự thuộc phạm vi nhận
+    if (announcement.isActive !== false) {
+      try {
+        const io = req.app.get('io');
+        const allActiveUsers = await User.find({ isActive: { $ne: false } })
+          .select('_id department')
+          .populate('department', 'name')
+          .lean();
+
+        const targetClean = String(finalDepartment || 'All').replace(/^phòng\s+/i, '').trim().toLowerCase();
+        const recipients = allActiveUsers.filter((u) => {
+          if (finalDepartment === 'All' || !finalDepartment) return true;
+          const uDept = getUserDeptName(u).replace(/^phòng\s+/i, '').trim().toLowerCase();
+          return uDept === targetClean;
+        });
+
+        const scopeLabel = finalDepartment === 'All' ? 'Toàn công ty' : `Phòng ${finalDepartment}`;
+        const shortMsg = announcement.content.length > 120
+          ? `${announcement.content.slice(0, 120)}...`
+          : announcement.content;
+
+        await Promise.all(
+          recipients.map(async (recipient) => {
+            await createNotification(io, {
+              userId: recipient._id,
+              type: 'general',
+              title: `[Bảng tin ${scopeLabel}] ${announcement.title}`,
+              message: `${req.user.name}: ${shortMsg}`,
+              data: { announcementId: announcement._id, department: finalDepartment },
+            });
+            if (io) {
+              io.to(`user:${recipient._id.toString()}`).emit('announcement:new', populated);
+            }
+          })
+        );
+      } catch (notifErr) {
+        console.error('Announcement real-time notification error:', notifErr.message);
+      }
+    }
+
     res.status(201).json(populated);
   } catch (error) {
     res.status(500).json({ message: 'Lỗi server: ' + error.message });
