@@ -1363,6 +1363,31 @@ input.form-input {
   }
 }
 
+/* ===== Mobile Responsive Chatbot Widget ===== */
+@media (max-width: 640px) {
+  .chatbot-widget-container {
+    bottom: 72px !important;
+    right: 10px !important;
+  }
+
+  .chatbot-panel-enterprise {
+    width: calc(100vw - 20px) !important;
+    max-width: calc(100vw - 20px) !important;
+    height: calc(100dvh - 155px) !important;
+    max-height: calc(100dvh - 155px) !important;
+    border-radius: 12px !important;
+  }
+
+  .chatbot-desktop-only-btn {
+    display: none !important;
+  }
+
+  .chatbot-header-avatar {
+    width: 32px !important;
+    height: 32px !important;
+  }
+}
+
 .login-card {
   background: var(--bg-card);
   backdrop-filter: blur(20px);

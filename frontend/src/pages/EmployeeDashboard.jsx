@@ -19,6 +19,7 @@ import {
 } from 'react-icons/lu';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import api from '../services/api';
 import { StatusBadge } from '../components/common/StatusBadge';
 import { Modal } from '../components/common/Modal';
@@ -62,6 +63,7 @@ const EMO_MAP = {
 
 const EmployeeDashboard = () => {
   const { user, refreshUser } = useAuth();
+  const { socket } = useSocket();
   const navigate = useNavigate();
   const [myAttendance, setMyAttendance] = useState([]);
   const [todayRecord, setTodayRecord] = useState(null);
@@ -94,6 +96,21 @@ const EmployeeDashboard = () => {
       stopCamera();
     };
   }, [month]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleNewAnnouncement = (newAnn) => {
+      if (!newAnn || !newAnn._id) return;
+      setAnnouncements((prev) => {
+        if (prev.some((a) => a._id === newAnn._id)) return prev;
+        return [newAnn, ...prev].slice(0, 8);
+      });
+    };
+    socket.on('announcement:new', handleNewAnnouncement);
+    return () => {
+      socket.off('announcement:new', handleNewAnnouncement);
+    };
+  }, [socket]);
 
   const fetchWorkspaceInfo = async () => {
     try {

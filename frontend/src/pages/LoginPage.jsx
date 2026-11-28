@@ -27,8 +27,8 @@ import { Modal } from '../components/common/Modal';
 import api from '../services/api';
 
 const LoginPage = () => {
-  const [email, setEmail] = useState('admin@hrm.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -229,7 +229,7 @@ const LoginPage = () => {
 
         {/* Cột phải: Biểu mẫu đăng nhập */}
         <div className="login-form-panel">
-          <div className="login-logo" style={{ textAlign: 'center', marginBottom: '20px' }}>
+          <div className="login-logo" style={{ textAlign: 'center', marginBottom: '24px' }}>
             <div className="sidebar-logo-icon" style={{ margin: '0 auto 10px auto', width: '48px', height: '48px', borderRadius: '12px' }}>
               <LuBuilding2 size={26} />
             </div>
@@ -237,39 +237,6 @@ const LoginPage = () => {
             <p style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', margin: '4px 0 0' }}>
               Đăng nhập vào không gian làm việc doanh nghiệp
             </p>
-          </div>
-
-          {/* Quick Role Fill Toolbar */}
-          <div className="login-quick-roles">
-            <div className="login-quick-roles-title">
-              Chọn nhanh tài khoản dùng thử theo vai trò:
-            </div>
-            <div className="login-quick-roles-grid">
-              <button
-                type="button"
-                className={`login-role-chip ${email === 'admin@hrm.com' ? 'active' : ''}`}
-                onClick={() => handleQuickFill('admin@hrm.com', 'admin123')}
-              >
-                <LuShieldCheck size={13} />
-                <span>Quản trị viên</span>
-              </button>
-              <button
-                type="button"
-                className={`login-role-chip ${email === 'user@hrm.com' ? 'active' : ''}`}
-                onClick={() => handleQuickFill('user@hrm.com', 'user123')}
-              >
-                <LuBriefcase size={13} />
-                <span>Trưởng phòng (IT)</span>
-              </button>
-              <button
-                type="button"
-                className={`login-role-chip ${email === 'user1@hrm.com' ? 'active' : ''}`}
-                onClick={() => handleQuickFill('user1@hrm.com', 'user123')}
-              >
-                <LuUser size={13} />
-                <span>Nhân viên</span>
-              </button>
-            </div>
           </div>
 
           {error && (

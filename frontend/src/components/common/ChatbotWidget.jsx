@@ -290,19 +290,20 @@ export const ChatbotWidget = () => {
         >
           {/* Header chuẩn phong cách Dark Navy + Viền cam + Huy hiệu gemini-3.1-flash-lite */}
           <div
+            className="chatbot-header-bar"
             style={{
-              padding: '14px 16px',
+              padding: '11px 14px',
               background: '#111c2d',
               color: '#ffffff',
               borderBottom: '2.5px solid #ea580c',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: '10px',
+              gap: '8px',
               flexShrink: 0,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1 }}>
               <button
                 type="button"
                 onClick={() => setShowQuickPrompts((prev) => !prev)}
@@ -315,6 +316,7 @@ export const ChatbotWidget = () => {
                   padding: '4px',
                   display: 'flex',
                   alignItems: 'center',
+                  flexShrink: 0,
                 }}
               >
                 <LuMenu size={18} />
@@ -322,13 +324,14 @@ export const ChatbotWidget = () => {
 
               {/* Icon Robot phát sáng */}
               <div
+                className="chatbot-header-avatar"
                 style={{
-                  width: '44px',
-                  height: '44px',
-                  borderRadius: '12px',
+                  width: '38px',
+                  height: '38px',
+                  borderRadius: '10px',
                   background: 'radial-gradient(circle at 50% 40%, rgba(56, 189, 248, 0.28), rgba(15, 23, 42, 0.95))',
                   border: '1px solid rgba(56, 189, 248, 0.4)',
-                  boxShadow: '0 0 14px rgba(56, 189, 248, 0.25)',
+                  boxShadow: '0 0 12px rgba(56, 189, 248, 0.25)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -336,56 +339,62 @@ export const ChatbotWidget = () => {
                   flexShrink: 0,
                 }}
               >
-                <LuBot size={25} />
+                <LuBot size={22} />
               </div>
 
-              <div style={{ minWidth: 0 }}>
-                <h4
-                  style={{
-                    margin: 0,
-                    fontSize: '15px',
-                    fontWeight: 800,
-                    color: '#ffffff',
-                    letterSpacing: '-0.01em',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
-                  Trợ lý ảo HRM – Hỗ trợ Nhân sự
-                </h4>
-                <div
-                  style={{
-                    fontSize: '11.5px',
-                    color: '#94a3b8',
-                    marginTop: '2px',
-                    lineHeight: 1.35,
-                  }}
-                >
-                  Phân tích bằng AI, tra cứu CSDL chấm công, lương & đơn từ
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <h4
+                    style={{
+                      margin: 0,
+                      fontSize: '14px',
+                      fontWeight: 800,
+                      color: '#ffffff',
+                      letterSpacing: '-0.01em',
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                    }}
+                  >
+                    Trợ lý ảo HRM
+                  </h4>
                   <span
                     style={{
                       display: 'inline-block',
-                      fontSize: '11px',
+                      fontSize: '10.5px',
                       fontWeight: 700,
-                      padding: '2px 10px',
+                      padding: '1px 8px',
                       borderRadius: '999px',
                       background: 'rgba(16, 185, 129, 0.18)',
                       color: '#34d399',
                       border: '1px solid rgba(16, 185, 129, 0.35)',
                       letterSpacing: '0.2px',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
                     }}
                   >
                     gemini-3.1-flash-lite
                   </span>
                 </div>
+                <div
+                  className="chatbot-header-subtitle"
+                  style={{
+                    fontSize: '11px',
+                    color: '#94a3b8',
+                    marginTop: '2px',
+                    lineHeight: 1.3,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  Phân tích bằng AI, tra cứu CSDL chấm công, lương & đơn từ
+                </div>
               </div>
             </div>
 
             {/* Cụm nút điều khiển góc phải Header: Mới, API Key, Thu nhỏ, Phóng to, Đóng */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
               <button
                 type="button"
                 onClick={handleResetChat}
@@ -395,17 +404,18 @@ export const ChatbotWidget = () => {
                   border: 'none',
                   color: '#cbd5e1',
                   cursor: 'pointer',
-                  padding: '5px 8px',
+                  padding: '5px 6px',
                   borderRadius: '6px',
-                  fontSize: '12px',
+                  fontSize: '11.5px',
                   fontWeight: 600,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '5px',
+                  gap: '4px',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                <LuRotateCcw size={14} />
-                <span>Mới</span>
+                <LuRotateCcw size={13} />
+                <span className="chatbot-btn-text-mobile-hide">Mới</span>
               </button>
 
               <button
@@ -417,17 +427,18 @@ export const ChatbotWidget = () => {
                   border: 'none',
                   color: hasGeminiKey ? '#34d399' : '#94a3b8',
                   cursor: 'pointer',
-                  padding: '6px',
+                  padding: '5px',
                   borderRadius: '6px',
                   display: 'flex',
                   alignItems: 'center',
                 }}
               >
-                <LuKey size={15} />
+                <LuKey size={14} />
               </button>
 
               <button
                 type="button"
+                className="chatbot-desktop-only-btn"
                 onClick={() => setIsOpen(false)}
                 title="Thu nhỏ"
                 style={{
@@ -435,16 +446,17 @@ export const ChatbotWidget = () => {
                   border: 'none',
                   color: '#94a3b8',
                   cursor: 'pointer',
-                  padding: '6px',
+                  padding: '5px',
                   display: 'flex',
                   alignItems: 'center',
                 }}
               >
-                <LuMinus size={16} />
+                <LuMinus size={15} />
               </button>
 
               <button
                 type="button"
+                className="chatbot-desktop-only-btn"
                 onClick={() => setIsExpanded((prev) => !prev)}
                 title={isExpanded ? 'Thu gọn khung chat' : 'Mở rộng khung chat'}
                 style={{
@@ -452,12 +464,12 @@ export const ChatbotWidget = () => {
                   border: 'none',
                   color: '#94a3b8',
                   cursor: 'pointer',
-                  padding: '6px',
+                  padding: '5px',
                   display: 'flex',
                   alignItems: 'center',
                 }}
               >
-                {isExpanded ? <LuMinimize2 size={15} /> : <LuMaximize2 size={15} />}
+                {isExpanded ? <LuMinimize2 size={14} /> : <LuMaximize2 size={14} />}
               </button>
 
               <button
@@ -469,7 +481,7 @@ export const ChatbotWidget = () => {
                   border: 'none',
                   color: '#94a3b8',
                   cursor: 'pointer',
-                  padding: '6px',
+                  padding: '5px',
                   display: 'flex',
                   alignItems: 'center',
                 }}
