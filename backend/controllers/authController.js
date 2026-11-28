@@ -354,15 +354,38 @@ const forgotPassword = async (req, res) => {
     // Console output for development / local testing
     console.log(`[AUTH OTP] Mã OTP đặt lại mật khẩu cho ${user.email}: ${otp} (Hiệu lực: 10 phút)`);
 
-    // Nếu hệ thống chưa cấu hình máy chủ gửi thư SMTP hoặc tài khoản thuộc tên miền mẫu (@hrm.com),
-    // hiển thị mã OTP 6 số trong thông báo hướng dẫn để Giảng viên / Người kiểm thử nhập tay vào ô xác thực.
-    const isDemoDomain = user.email.endsWith('@hrm.com') || !process.env.SMTP_HOST;
+    const hasSmtpCredentials = Boolean(
+      process.env.SMTP_USER &&
+      process.env.SMTP_PASS &&
+      process.env.SMTP_PASS.trim().length > 0
+    );
+    const isDemoEmail = user.email.endsWith('@hrm.com');
 
+    // Nếu là email thật (VD: @gmail.com) và đã cấu hình SMTP_USER + SMTP_PASS -> Gửi email thật qua Gmail SMTP
+    if (!isDemoEmail && hasSmtpCredentials) {
+      try {
+        const { sendOtpEmail } = require('../utils/emailUtils');
+        await sendOtpEmail({
+          to: user.email,
+          userName: user.name,
+          otp,
+        });
+        return res.json({
+          message: `Mã xác thực OTP gồm 6 chữ số đã được gửi tới hộp thư ${user.email} (hiệu lực trong 10 phút).`,
+        });
+      } catch (mailError) {
+        console.error('[SMTP OTP ERROR]:', mailError.message);
+        return res.status(500).json({
+          message: `Không thể gửi email OTP tới ${user.email}. Vui lòng kiểm tra cấu hình SMTP_PASS (Mật khẩu ứng dụng Gmail 16 ký tự). Chi tiết: ${mailError.message}`
+        });
+      }
+    }
+
+    // Nếu tài khoản thuộc tên miền mẫu (@hrm.com) hoặc chưa điền SMTP_PASS,
+    // hiển thị mã OTP 6 số trong thông báo hướng dẫn để Giảng viên / Người kiểm thử nhập tay vào ô xác thực.
     res.json({
-      message: isDemoDomain
-        ? `Mã xác thực OTP gồm 6 chữ số đã được khởi tạo. (Mã OTP kiểm thử cho ${user.email}: ${otp} — Hiệu lực 10 phút)`
-        : 'Mã xác thực OTP gồm 6 chữ số đã được gửi tới hộp thư của bạn (hiệu lực trong 10 phút).',
-      demoOtpHint: isDemoDomain ? otp : undefined
+      message: `Mã xác thực OTP gồm 6 chữ số đã được khởi tạo. (Mã OTP kiểm thử cho ${user.email}: ${otp} — Hiệu lực 10 phút)`,
+      demoOtpHint: otp
     });
   } catch (error) {
     res.status(500).json({ message: 'Lỗi server: ' + error.message });
