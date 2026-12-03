@@ -26,6 +26,11 @@ __pycache__/
 CHUONG_*.md
 SO_DO_DOMAIN_VA_CLASS.html
 *.svg
+*.pptx
+*.docx
+/*.png
+/*.jpg
+/*.jpeg
 docs/
 .agents/
 skills-lock.json
