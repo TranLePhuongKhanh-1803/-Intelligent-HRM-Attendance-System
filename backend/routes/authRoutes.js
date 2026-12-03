@@ -7,7 +7,9 @@ const {
   deleteMyFace, 
   updateMe,
   forgotPassword,
-  resetPassword 
+  resetPassword,
+  getMyQRCode,
+  regenerateMyQRCode,
 } = require('../controllers/authController');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
 
@@ -21,5 +23,7 @@ router.get('/me', protect, getMe);
 router.put('/me', protect, updateMe);
 router.put('/me/face', protect, updateMyFace);
 router.delete('/me/face', protect, deleteMyFace);
+router.get('/me/qr', protect, getMyQRCode);
+router.post('/me/qr/regenerate', protect, regenerateMyQRCode);
 
 module.exports = router;

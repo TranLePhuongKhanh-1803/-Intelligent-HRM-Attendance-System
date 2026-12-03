@@ -15,10 +15,13 @@ import {
   LuSparkles,
   LuRefreshCw,
   LuNavigation,
-  LuSlidersHorizontal
+  LuSlidersHorizontal,
+  LuUpload
 } from 'react-icons/lu';
+import { Html5Qrcode } from 'html5-qrcode';
 import api from '../services/api';
 import { StatusBadge } from '../components/common/StatusBadge';
+import PersonalQRModal from '../components/common/PersonalQRModal';
 import { useAuth } from '../context/AuthContext';
 
 // Công thức hình cầu Haversine tính khoảng cách đường chim bay (mét) giữa 2 tọa độ GPS
@@ -153,15 +156,33 @@ const AttendancePage = () => {
   const [showGeoConfigPanel, setShowGeoConfigPanel] = useState(false);
   const [calibratingOffice, setCalibratingOffice] = useState(false);
 
+  // Live QR Scanner & Personal QR Modal states
+  const [qrScannerActive, setQrScannerActive] = useState(false);
+  const [showMyQrModal, setShowMyQrModal] = useState(false);
+
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
+  const qrScannerRef = useRef(null);
+  const qrScanLockRef = useRef(false);
+  const qrFileInputRef = useRef(null);
+  const attendanceTypeRef = useRef(attendanceType);
+  const gpsStateRef = useRef(gpsState);
+
+  useEffect(() => {
+    attendanceTypeRef.current = attendanceType;
+  }, [attendanceType]);
+
+  useEffect(() => {
+    gpsStateRef.current = gpsState;
+  }, [gpsState]);
 
   useEffect(() => {
     fetchTodayStatus();
     initGeofenceAndLocation();
     return () => {
       stopCamera();
+      stopQrScanner();
     };
   }, []);
 
@@ -380,6 +401,195 @@ const AttendancePage = () => {
     setCameraActive(false);
   };
 
+  // Stop live QR scanner safely
+  const stopQrScanner = async () => {
+    qrScanLockRef.current = false;
+    const instance = qrScannerRef.current;
+    qrScannerRef.current = null;
+    if (instance) {
+      try {
+        if (instance.isScanning) {
+          await instance.stop();
+        }
+      } catch (err) {
+        console.warn('Error stopping QR scanner:', err);
+      }
+      try {
+        instance.clear();
+      } catch {
+        // Ignore DOM clear errors
+      }
+    }
+    setQrScannerActive(false);
+  };
+
+  // Switch between Face ID and QR Scanner cleanly
+  const switchMode = async (nextMode) => {
+    if (nextMode === mode) return;
+    stopCamera();
+    await stopQrScanner();
+    setStatus({ type: '', message: '' });
+    setMode(nextMode);
+  };
+
+  // Submit scanned QR data automatically (no manual confirm click required)
+  const submitQrAttendance = async (decodedText) => {
+    const cleanQr = String(decodedText || '').trim();
+    if (!cleanQr) {
+      qrScanLockRef.current = false;
+      return;
+    }
+
+    setProcessing(true);
+    setStatus({
+      type: '',
+      message: 'Đã quét được mã QR! Đang xác thực chữ ký cá nhân & ghi nhận chấm công...',
+    });
+
+    try {
+      const currentType = attendanceTypeRef.current;
+      const currentGps = gpsStateRef.current;
+      const endpoint = currentType === 'check-in' ? '/attendance/check-in' : '/attendance/check-out';
+      const locationPayload =
+        typeof currentGps.latitude === 'number' && typeof currentGps.longitude === 'number'
+          ? {
+              latitude: currentGps.latitude,
+              longitude: currentGps.longitude,
+              accuracy: currentGps.accuracy,
+              simulated: currentGps.source === 'simulated_out',
+            }
+          : null;
+
+      const res = await api.post(endpoint, {
+        method: 'qr',
+        qrData: cleanQr,
+        location: locationPayload,
+      });
+
+      setStatus({
+        type: 'success',
+        message: res.data?.message || 'Chấm công bằng mã QR thành công!',
+      });
+      await fetchTodayStatus();
+      await stopQrScanner();
+    } catch (err) {
+      setStatus({
+        type: 'error',
+        message:
+          err.response?.data?.message ||
+          'Không thể xác thực mã QR. Vui lòng kiểm tra đúng mã QR cá nhân của bạn và thử lại.',
+      });
+      // Cooldown before allowing next auto-scan so scanner doesn't spam error requests
+      setTimeout(() => {
+        qrScanLockRef.current = false;
+      }, 2500);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  // Start live QR code camera scanner (html5-qrcode)
+  const startQrScanner = async () => {
+    stopCamera();
+    await stopQrScanner();
+    setStatus({ type: '', message: 'Đang khởi động Máy quét QR...' });
+
+    try {
+      const html5QrCode = new Html5Qrcode('hrm-qr-reader');
+      qrScannerRef.current = html5QrCode;
+      qrScanLockRef.current = false;
+
+      const scanConfig = {
+        fps: 10,
+        qrbox: { width: 210, height: 210 },
+        aspectRatio: 1.333,
+      };
+
+      const onScanSuccess = (decodedText) => {
+        if (qrScanLockRef.current) return;
+        qrScanLockRef.current = true;
+        submitQrAttendance(decodedText);
+      };
+
+      const onScanFailure = () => {
+        // Normal per-frame miss when no QR is in view
+      };
+
+      let started = false;
+      try {
+        await html5QrCode.start({ facingMode: 'environment' }, scanConfig, onScanSuccess, onScanFailure);
+        started = true;
+      } catch {
+        // Fallback to front camera (common on laptops)
+        try {
+          await html5QrCode.start({ facingMode: 'user' }, scanConfig, onScanSuccess, onScanFailure);
+          started = true;
+        } catch {
+          const cameras = await Html5Qrcode.getCameras();
+          if (cameras && cameras.length > 0) {
+            await html5QrCode.start(cameras[0].id, scanConfig, onScanSuccess, onScanFailure);
+            started = true;
+          }
+        }
+      }
+
+      if (!started) {
+        throw new Error('Không tìm thấy camera khả dụng trên thiết bị.');
+      }
+
+      setQrScannerActive(true);
+      setStatus({
+        type: '',
+        message: 'Máy quét QR đã sẵn sàng. Đưa mã QR cá nhân vào khung vuông — hệ thống sẽ tự động chấm công ngay khi quét!',
+      });
+    } catch (err) {
+      await stopQrScanner();
+      setStatus({
+        type: 'error',
+        message:
+          'Không thể bật camera cho Máy quét QR. Bạn có thể cấp quyền camera hoặc dùng nút "Quét từ ảnh QR" bên dưới.',
+      });
+      console.warn('QR Scanner start error:', err);
+    }
+  };
+
+  // Scan QR code directly from an uploaded image file (fallback when camera is unavailable)
+  const handleScanQrImageFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || processing) return;
+
+    await stopQrScanner();
+    setProcessing(true);
+    setStatus({ type: '', message: 'Đang giải mã hình ảnh QR cá nhân...' });
+
+    let fileScanner = null;
+    try {
+      fileScanner = new Html5Qrcode('hrm-qr-file-reader');
+      const decodedText = await fileScanner.scanFile(file, false);
+      try {
+        fileScanner.clear();
+      } catch {
+        // ignore
+      }
+      qrScanLockRef.current = true;
+      await submitQrAttendance(decodedText);
+    } catch (err) {
+      try {
+        fileScanner?.clear();
+      } catch {
+        // ignore
+      }
+      setProcessing(false);
+      qrScanLockRef.current = false;
+      setStatus({
+        type: 'error',
+        message: 'Không đọc được mã QR từ hình ảnh vừa chọn. Vui lòng chọn ảnh Thẻ QR cá nhân rõ nét.',
+      });
+      console.warn('QR file scan error:', err);
+    }
+  };
+
   // Face capture and DeepFace backend verification
   const captureFace = async () => {
     if (!videoRef.current || processing) return;
@@ -512,6 +722,16 @@ const AttendancePage = () => {
 
   // Determine current camera / recognition state for StatusBadge
   const getRecognitionBadge = () => {
+    if (mode === 'qr') {
+      if (processing) {
+        return <StatusBadge status="pending" text="Đang xác thực QR" size="sm" />;
+      }
+      if (qrScannerActive) {
+        return <StatusBadge status="active" text="Đang quét QR tự động" size="sm" />;
+      }
+      return <StatusBadge status="draft" text="Máy quét đang tắt" size="sm" />;
+    }
+
     if (processing) {
       return <StatusBadge status="pending" text="Đang xác thực AI" size="sm" />;
     }
@@ -629,15 +849,22 @@ const AttendancePage = () => {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <LuRadio size={14} style={{ color: cameraActive ? 'var(--status-success-text)' : 'var(--text-muted)' }} />
+              <LuRadio
+                size={14}
+                style={{
+                  color: (mode === 'face' ? cameraActive : qrScannerActive)
+                    ? 'var(--status-success-text)'
+                    : 'var(--text-muted)',
+                }}
+              />
               <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>
-                {mode === 'face' ? 'AI Video Feed' : 'QR Scanner'}
+                {mode === 'face' ? 'AI Video Feed' : 'QR Scanner (Tự động chấm công)'}
               </span>
             </div>
             {getRecognitionBadge()}
           </div>
 
-          {/* Camera Viewport (4:3 aspect ratio, max 480px) */}
+          {/* Camera / QR Scanner Viewport (4:3 aspect ratio, max 480px) */}
           <div 
             style={{ 
               width: '100%', 
@@ -651,103 +878,182 @@ const AttendancePage = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: '1px solid var(--border-subtle)'
+              border: mode === 'qr' && qrScannerActive ? '1px solid #22c55e' : '1px solid var(--border-subtle)'
             }}
           >
-            <video 
-              ref={videoRef} 
-              autoPlay 
-              playsInline 
-              muted 
-              style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
-            />
+            {mode === 'face' ? (
+              <>
+                <video 
+                  ref={videoRef} 
+                  autoPlay 
+                  playsInline 
+                  muted 
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
+                />
 
-            {/* Target Face Oval Frame */}
-            {cameraActive && (
-              <div 
-                style={{
-                  position: 'absolute',
-                  top: '50%',
-                  left: '50%',
-                  transform: 'translate(-50%, -50%)',
-                  width: '210px',
-                  height: '250px',
-                  border: '2px dashed #38bdf8',
-                  borderRadius: '50% 50% 45% 45%',
-                  pointerEvents: 'none',
-                  boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)'
-                }}
-              >
-                <div 
-                  style={{ 
-                    position: 'absolute', 
-                    bottom: '-24px', 
-                    width: '100%', 
-                    textAlign: 'center', 
-                    color: '#f8fafc', 
-                    fontSize: '11px',
-                    fontWeight: 600
-                  }}
-                >
-                  Giữ khuôn mặt trong khung
-                </div>
-              </div>
-            )}
+                {/* Target Face Oval Frame */}
+                {cameraActive && (
+                  <div 
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: '210px',
+                      height: '250px',
+                      border: '2px dashed #38bdf8',
+                      borderRadius: '50% 50% 45% 45%',
+                      pointerEvents: 'none',
+                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)'
+                    }}
+                  >
+                    <div 
+                      style={{ 
+                        position: 'absolute', 
+                        bottom: '-24px', 
+                        width: '100%', 
+                        textAlign: 'center', 
+                        color: '#f8fafc', 
+                        fontSize: '11px',
+                        fontWeight: 600
+                      }}
+                    >
+                      Giữ khuôn mặt trong khung
+                    </div>
+                  </div>
+                )}
 
-            {!cameraActive && (
-              <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '8px', color: 'var(--text-muted)' }}>
-                <div 
-                  style={{
-                    width: '48px',
-                    height: '48px',
-                    borderRadius: '50%',
-                    background: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid var(--border-subtle)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: 'var(--text-muted)'
-                  }}
-                >
-                  <LuCamera size={24} />
-                </div>
-                <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)' }}>
-                  Nhấn "Bật Camera" để bắt đầu
-                </p>
-              </div>
+                {!cameraActive && (
+                  <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: '8px', color: 'var(--text-muted)' }}>
+                    <div 
+                      style={{
+                        width: '48px',
+                        height: '48px',
+                        borderRadius: '50%',
+                        background: 'rgba(255, 255, 255, 0.04)',
+                        border: '1px solid var(--border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: 'var(--text-muted)'
+                      }}
+                    >
+                      <LuCamera size={24} />
+                    </div>
+                    <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-secondary)' }}>
+                      Nhấn "Bật Camera" để bắt đầu
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {/* Live HTML5 QR Scanner Container */}
+                <div id="hrm-qr-reader" className="hrm-qr-reader-box" />
+
+                {/* Corner Scan Reticle & Laser Line Overlay (only when scanning) */}
+                {qrScannerActive && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: '210px',
+                      height: '210px',
+                      pointerEvents: 'none',
+                      zIndex: 4,
+                    }}
+                  >
+                    {/* 4 Bright Corner Brackets */}
+                    <div style={{ position: 'absolute', top: 0, left: 0, width: 26, height: 26, borderTop: '3px solid #22c55e', borderLeft: '3px solid #22c55e', borderRadius: '4px 0 0 0' }} />
+                    <div style={{ position: 'absolute', top: 0, right: 0, width: 26, height: 26, borderTop: '3px solid #22c55e', borderRight: '3px solid #22c55e', borderRadius: '0 4px 0 0' }} />
+                    <div style={{ position: 'absolute', bottom: 0, left: 0, width: 26, height: 26, borderBottom: '3px solid #22c55e', borderLeft: '3px solid #22c55e', borderRadius: '0 0 0 4px' }} />
+                    <div style={{ position: 'absolute', bottom: 0, right: 0, width: 26, height: 26, borderBottom: '3px solid #22c55e', borderRight: '3px solid #22c55e', borderRadius: '0 0 4px 0' }} />
+                    {!processing && <div className="hrm-qr-scan-line" />}
+                    <div
+                      style={{
+                        position: 'absolute',
+                        bottom: '-28px',
+                        left: '-30px',
+                        right: '-30px',
+                        textAlign: 'center',
+                        color: '#f8fafc',
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        textShadow: '0 1px 3px rgba(0,0,0,0.8)',
+                      }}
+                    >
+                      {processing
+                        ? 'Đang xác thực mã QR...'
+                        : `Đưa mã QR cá nhân vào khung (${attendanceType === 'check-in' ? 'Vào ca' : 'Tan ca'})`}
+                    </div>
+                  </div>
+                )}
+
+                {!qrScannerActive && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      padding: '20px',
+                      textAlign: 'center',
+                      color: 'var(--text-muted)',
+                      background: 'radial-gradient(circle at center, rgba(37, 99, 235, 0.14), rgba(7, 10, 16, 0.96) 72%)',
+                      zIndex: 5,
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '56px',
+                        height: '56px',
+                        borderRadius: '14px',
+                        background: 'rgba(37, 99, 235, 0.14)',
+                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        color: '#38bdf8',
+                      }}
+                    >
+                      <LuQrCode size={28} />
+                    </div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f1f5f9' }}>
+                      Máy quét mã QR Chấm công tự động
+                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: '#94a3b8', maxWidth: '300px', lineHeight: 1.45 }}>
+                      Nhấn <strong>"Bật Máy quét QR"</strong> rồi đưa mã QR cá nhân vào khung — hệ thống tự động{' '}
+                      {attendanceType === 'check-in' ? 'Check-in' : 'Check-out'} ngay khi nhận diện, không cần xác nhận tay.
+                    </p>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
           <canvas ref={canvasRef} style={{ display: 'none' }} />
+          <div id="hrm-qr-file-reader" style={{ display: 'none' }} />
+          <input
+            ref={qrFileInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: 'none' }}
+            onChange={handleScanQrImageFile}
+          />
 
           {/* Action Button Row */}
-          <div style={{ marginTop: '16px', display: 'flex', gap: '10px', width: '100%', justifyContent: 'center' }}>
-            {!cameraActive ? (
-              <button 
-                type="button"
-                className="btn btn-primary" 
-                onClick={startCamera}
-                style={{ 
-                  display: 'inline-flex', 
-                  alignItems: 'center', 
-                  gap: '8px', 
-                  padding: '8px 20px', 
-                  fontSize: '13px', 
-                  fontWeight: 600,
-                  width: '100%',
-                  justifyContent: 'center'
-                }}
-              >
-                <LuCamera size={16} />
-                <span>Bật Camera Chấm công</span>
-              </button>
-            ) : (
-              <>
+          {mode === 'face' ? (
+            <div style={{ marginTop: '16px', display: 'flex', gap: '10px', width: '100%', justifyContent: 'center' }}>
+              {!cameraActive ? (
                 <button 
                   type="button"
-                  className={`btn ${attendanceType === 'check-in' ? 'btn-primary' : 'btn-danger'}`}
-                  onClick={captureFace} 
-                  disabled={processing}
+                  className="btn btn-primary" 
+                  onClick={startCamera}
                   style={{ 
                     display: 'inline-flex', 
                     alignItems: 'center', 
@@ -755,36 +1061,162 @@ const AttendancePage = () => {
                     padding: '8px 20px', 
                     fontSize: '13px', 
                     fontWeight: 600,
-                    flex: 1,
+                    width: '100%',
                     justifyContent: 'center'
+                  }}
+                >
+                  <LuCamera size={16} />
+                  <span>Bật Camera Chấm công</span>
+                </button>
+              ) : (
+                <>
+                  <button 
+                    type="button"
+                    className={`btn ${attendanceType === 'check-in' ? 'btn-primary' : 'btn-danger'}`}
+                    onClick={captureFace} 
+                    disabled={processing}
+                    style={{ 
+                      display: 'inline-flex', 
+                      alignItems: 'center', 
+                      gap: '8px', 
+                      padding: '8px 20px', 
+                      fontSize: '13px', 
+                      fontWeight: 600,
+                      flex: 1,
+                      justifyContent: 'center'
+                    }}
+                  >
+                    {processing ? (
+                      <>
+                        <div className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }}></div>
+                        <span>Đang xác thực AI...</span>
+                      </>
+                    ) : (
+                      <>
+                        <LuScanLine size={16} />
+                        <span>Xác nhận {attendanceType === 'check-in' ? 'Check-in' : 'Check-out'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button 
+                    type="button"
+                    className="btn btn-secondary" 
+                    onClick={stopCamera}
+                    disabled={processing}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
+                  >
+                    <LuSquare size={14} />
+                    <span>Tắt</span>
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <div style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '10px', width: '100%' }}>
+              {/* Primary QR Scanner Toggle Button (Auto-submits on scan) */}
+              {!qrScannerActive ? (
+                <button
+                  type="button"
+                  className={`btn ${attendanceType === 'check-in' ? 'btn-primary' : 'btn-danger'}`}
+                  onClick={startQrScanner}
+                  disabled={processing}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '9px 20px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    width: '100%',
+                    justifyContent: 'center',
                   }}
                 >
                   {processing ? (
                     <>
                       <div className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }}></div>
-                      <span>Đang xác thực AI...</span>
+                      <span>Đang xác thực mã QR...</span>
                     </>
                   ) : (
                     <>
                       <LuScanLine size={16} />
-                      <span>Xác nhận {attendanceType === 'check-in' ? 'Check-in' : 'Check-out'}</span>
+                      <span>Bật Máy quét QR ({attendanceType === 'check-in' ? 'Tự động Vào ca' : 'Tự động Tan ca'})</span>
                     </>
                   )}
                 </button>
-
-                <button 
+              ) : (
+                <button
                   type="button"
-                  className="btn btn-secondary" 
-                  onClick={stopCamera}
+                  className="btn btn-secondary"
+                  onClick={stopQrScanner}
                   disabled={processing}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '9px 20px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    width: '100%',
+                    justifyContent: 'center',
+                  }}
                 >
-                  <LuSquare size={14} />
-                  <span>Tắt</span>
+                  {processing ? (
+                    <>
+                      <div className="spinner" style={{ width: '14px', height: '14px', borderWidth: '2px' }}></div>
+                      <span>Đang ghi nhận chấm công QR...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LuSquare size={14} />
+                      <span>Dừng Máy quét QR</span>
+                    </>
+                  )}
                 </button>
-              </>
-            )}
-          </div>
+              )}
+
+              {/* Secondary QR Utilities: Scan from Image & View My Personal QR */}
+              <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => qrFileInputRef.current?.click()}
+                  disabled={processing}
+                  style={{
+                    flex: 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    padding: '8px 12px',
+                    fontSize: '12.5px',
+                  }}
+                >
+                  <LuUpload size={14} />
+                  <span>Quét từ ảnh QR</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowMyQrModal(true)}
+                  disabled={processing}
+                  style={{
+                    flex: 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '6px',
+                    padding: '8px 12px',
+                    fontSize: '12.5px',
+                  }}
+                >
+                  <LuQrCode size={14} />
+                  <span>Mã QR của tôi</span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Inline Status Message */}
           {status.message && (
@@ -1017,9 +1449,9 @@ const AttendancePage = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: '13px', color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <LuShieldCheck size={15} style={{ color: 'var(--brand-primary)' }} />
-                      Anti-spoofing Liveness
+                      {mode === 'face' ? 'Anti-spoofing Liveness' : 'Xác thực QR cá nhân (HMAC)'}
                     </span>
-                    <StatusBadge status="info" text="Kích hoạt" size="sm" />
+                    <StatusBadge status="info" text={mode === 'face' ? 'Kích hoạt' : 'Tự động quét'} size="sm" />
                   </div>
                 </div>
               );
@@ -1214,31 +1646,61 @@ const AttendancePage = () => {
               padding: '14px 16px', 
               border: '1px solid var(--border-subtle)',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between'
+              flexDirection: 'column',
+              gap: '10px'
             }}
           >
-            <div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-                Chấm công dự phòng
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <div>
+                <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                  Chấm công dự phòng (QR cá nhân)
+                </div>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                  {mode === 'face'
+                    ? 'Quét mã QR định danh riêng khi Face ID lỗi'
+                    : 'Đang ở chế độ Máy quét QR tự động'}
+                </div>
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Sử dụng mã QR cá nhân khi camera lỗi
-              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => switchMode(mode === 'face' ? 'qr' : 'face')}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', fontSize: '12px', flexShrink: 0 }}
+              >
+                {mode === 'face' ? <LuQrCode size={14} /> : <LuCamera size={14} />}
+                <span>{mode === 'face' ? 'Chuyển sang QR' : 'Dùng Face ID'}</span>
+              </button>
             </div>
 
             <button
               type="button"
-              className="btn btn-secondary"
-              onClick={() => setMode(prev => prev === 'face' ? 'qr' : 'face')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', fontSize: '12px' }}
+              onClick={() => setShowMyQrModal(true)}
+              style={{
+                width: '100%',
+                background: 'rgba(37, 99, 235, 0.08)',
+                border: '1px dashed rgba(37, 99, 235, 0.35)',
+                borderRadius: '6px',
+                padding: '7px 12px',
+                color: 'var(--brand-primary, #2563eb)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+              }}
             >
               <LuQrCode size={14} />
-              <span>{mode === 'face' ? 'Chuyển sang QR' : 'Dùng Face ID'}</span>
+              <span>Xem & Tải Thẻ QR Chấm công của tôi</span>
             </button>
           </div>
         </div>
       </div>
+
+      {/* Personal Attendance QR Modal */}
+      <PersonalQRModal isOpen={showMyQrModal} onClose={() => setShowMyQrModal(false)} />
     </div>
   );
 };

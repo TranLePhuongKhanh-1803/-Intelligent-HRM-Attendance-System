@@ -2031,3 +2031,47 @@ option {
     margin: 0 12px;
   }
 }
+
+/* ============================================
+   LIVE QR SCANNER VIEWPORT (AttendancePage)
+   ============================================ */
+.hrm-qr-reader-box {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+  border: none !important;
+}
+
+.hrm-qr-reader-box video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border-radius: 6px;
+}
+
+.hrm-qr-reader-box #qr-shaded-region {
+  border-color: rgba(7, 10, 16, 0.55) !important;
+}
+
+@keyframes hrmQrScanLine {
+  0%, 100% {
+    transform: translateY(0px);
+    opacity: 0.9;
+  }
+  50% {
+    transform: translateY(188px);
+    opacity: 1;
+  }
+}
+
+.hrm-qr-scan-line {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 8px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #22c55e, #38bdf8, #22c55e, transparent);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.85);
+  animation: hrmQrScanLine 2.2s ease-in-out infinite;
+}

@@ -3,6 +3,7 @@ const Attendance = require('../models/Attendance');
 const AttendanceAuditLog = require('../models/AttendanceAuditLog');
 const User = require('../models/User');
 const { verifyUserFace } = require('../utils/faceUtils');
+const { verifyUserQRData } = require('../utils/qrUtils');
 const { resolveScheduleForDate, checkIsLate, getShiftDateTime, calculateWorkingMinutes } = require('../utils/timeUtils');
 const { getOTDateTime, calculateValidOTMinutes } = require('../utils/overtimeUtils');
 const OvertimeRequest = require('../models/OvertimeRequest');
@@ -369,7 +370,12 @@ const checkIn = async (req, res) => {
       }
       console.log(`[CheckIn] Face verified: ${user.name} (distance: ${result.distance.toFixed(4)})`);
     } else if (method === 'qr') {
-      if (!qrData) return res.status(400).json({ message: 'Mã QR không hợp lệ.' });
+      if (!qrData) return res.status(400).json({ message: 'Vui lòng quét mã QR cá nhân hợp lệ.' });
+      const qrVerify = await verifyUserQRData(qrData, user, User);
+      if (!qrVerify.valid) {
+        return res.status(qrVerify.code === 'WRONG_USER' ? 403 : 400).json({ message: qrVerify.message });
+      }
+      console.log(`[CheckIn] QR verified: ${user.name} (${user.employeeCode || user._id})`);
     } else {
       return res.status(400).json({ message: 'Phương thức chấm công không hợp lệ.' });
     }
@@ -527,7 +533,12 @@ const checkOut = async (req, res) => {
         });
       }
     } else if (method === 'qr') {
-      if (!qrData) return res.status(400).json({ message: 'Mã QR không hợp lệ.' });
+      if (!qrData) return res.status(400).json({ message: 'Vui lòng quét mã QR cá nhân hợp lệ.' });
+      const qrVerify = await verifyUserQRData(qrData, user, User);
+      if (!qrVerify.valid) {
+        return res.status(qrVerify.code === 'WRONG_USER' ? 403 : 400).json({ message: qrVerify.message });
+      }
+      console.log(`[CheckOut] QR verified: ${user.name} (${user.employeeCode || user._id})`);
     } else {
       return res.status(400).json({ message: 'Phương thức không hợp lệ.' });
     }

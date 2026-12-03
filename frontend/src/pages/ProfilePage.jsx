@@ -20,7 +20,9 @@ import {
   FiFileText,
   FiAward
 } from 'react-icons/fi';
+import { LuQrCode } from 'react-icons/lu';
 import api from '../services/api';
+import PersonalQRModal from '../components/common/PersonalQRModal';
 import './ProfilePage.css';
 
 const BANK_LIST = [
@@ -106,6 +108,9 @@ const ProfilePage = () => {
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [passwordData, setPasswordData] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [passwordUpdating, setPasswordUpdating] = useState(false);
+
+  // Personal QR Modal State
+  const [showQrModal, setShowQrModal] = useState(false);
 
   useEffect(() => {
     if (user) {
@@ -304,6 +309,9 @@ const ProfilePage = () => {
             <button className="profile-btn profile-btn-primary full-width" onClick={() => setShowProfileModal(true)}>
               <FiEdit size={15} /> Chỉnh sửa hồ sơ
             </button>
+            <button className="profile-btn profile-btn-outline full-width" onClick={() => setShowQrModal(true)}>
+              <LuQrCode size={15} /> Thẻ QR Chấm công cá nhân
+            </button>
             <button className="profile-btn profile-btn-outline full-width" onClick={() => setShowPasswordModal(true)}>
               <FiLock size={15} /> Đổi mật khẩu bảo mật
             </button>
@@ -427,13 +435,21 @@ const ProfilePage = () => {
                 <div className="profile-bc-value">
                   {user.hasFaceData ? 'Đã kích hoạt (512D)' : 'Chưa đăng ký mẫu'}
                 </div>
-                {!user.hasFaceData && (
+                {!user.hasFaceData ? (
                   <button
                     type="button"
                     className="profile-bc-link"
                     onClick={() => navigate('/attendance')}
                   >
                     Đăng ký tại trang Chấm công &rarr;
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="profile-bc-link"
+                    onClick={() => setShowQrModal(true)}
+                  >
+                    Xem thẻ QR dự phòng &rarr;
                   </button>
                 )}
               </div>
@@ -704,6 +720,9 @@ const ProfilePage = () => {
           </div>
         </div>
       )}
+
+      {/* Personal Attendance QR Modal */}
+      <PersonalQRModal isOpen={showQrModal} onClose={() => setShowQrModal(false)} />
     </div>
   );
 };

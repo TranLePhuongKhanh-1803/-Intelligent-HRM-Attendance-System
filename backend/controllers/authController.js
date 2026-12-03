@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
 const { generateNextEmployeeCode, buildFallbackEmployeeCode, ensureStandardizedEmployeeCodes } = require('../utils/employeeCodeUtils');
+const { ensureUserQRCode } = require('../utils/qrUtils');
 
 const getDeepFaceErrorMessage = (err, fallbackMessage) => {
   return err.response?.data?.detail || err.response?.data?.message || fallbackMessage;
@@ -106,6 +107,7 @@ const register = async (req, res) => {
       position,
       phone,
     });
+    await ensureUserQRCode(user);
 
     const token = generateToken(user._id);
     res.status(201).json({
@@ -163,6 +165,7 @@ const getMe = async (req, res) => {
       bankAccountNo: user.bankAccountNo || '',
       bankAccountName: user.bankAccountName || '',
       hasFaceData: user.faceEmbedding && user.faceEmbedding.length > 0,
+      hasQrCode: Boolean(user.qrToken && user.qrCode),
       permissions: user.permissions || [],
       createdAt: user.createdAt,
     });
@@ -450,6 +453,74 @@ const resetPassword = async (req, res) => {
   }
 };
 
+// @desc    Get (or auto-generate) current user's personal attendance QR code
+// @route   GET /api/auth/me/qr
+const getMyQRCode = async (req, res) => {
+  try {
+    await ensureStandardizedEmployeeCodes(User);
+    const user = await User.findById(req.user._id)
+      .populate('department', 'name code')
+      .populate('position', 'name code');
+
+    if (!user) {
+      return res.status(404).json({ message: 'Không tìm thấy người dùng.' });
+    }
+
+    if (!user.employeeCode) {
+      user.employeeCode = buildFallbackEmployeeCode(user);
+    }
+
+    const { qrCode, qrPayload } = await ensureUserQRCode(user, { forceRotate: false });
+
+    res.json({
+      qrCode,
+      qrPayload,
+      employeeCode: user.employeeCode,
+      name: user.name,
+      email: user.email,
+      department: user.department?.name || (typeof user.department === 'string' ? user.department : 'Chưa phân bổ'),
+      position: user.position?.name || (typeof user.position === 'string' ? user.position : ''),
+      updatedAt: user.updatedAt,
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Lỗi khởi tạo mã QR cá nhân: ' + error.message });
+  }
+};
+
+// @desc    Regenerate (rotate) current user's personal attendance QR code (invalidates old QR)
+// @route   POST /api/auth/me/qr/regenerate
+const regenerateMyQRCode = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id)
+      .populate('department', 'name code')
+      .populate('position', 'name code');
+
+    if (!user) {
+      return res.status(404).json({ message: 'Không tìm thấy người dùng.' });
+    }
+
+    if (!user.employeeCode) {
+      user.employeeCode = buildFallbackEmployeeCode(user);
+    }
+
+    const { qrCode, qrPayload } = await ensureUserQRCode(user, { forceRotate: true });
+
+    res.json({
+      message: 'Đã làm mới mã QR cá nhân thành công! Mã QR cũ đã bị vô hiệu hóa.',
+      qrCode,
+      qrPayload,
+      employeeCode: user.employeeCode,
+      name: user.name,
+      email: user.email,
+      department: user.department?.name || (typeof user.department === 'string' ? user.department : 'Chưa phân bổ'),
+      position: user.position?.name || (typeof user.position === 'string' ? user.position : ''),
+      updatedAt: new Date(),
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Lỗi làm mới mã QR cá nhân: ' + error.message });
+  }
+};
+
 module.exports = {
   login,
   register,
@@ -458,5 +529,7 @@ module.exports = {
   deleteMyFace,
   updateMe,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  getMyQRCode,
+  regenerateMyQRCode,
 };

@@ -3,6 +3,7 @@ const Contract = require('../models/Contract');
 const Department = require('../models/Department');
 
 const { generateNextEmployeeCode, buildFallbackEmployeeCode, ensureStandardizedEmployeeCodes } = require('../utils/employeeCodeUtils');
+const { ensureUserQRCode } = require('../utils/qrUtils');
 
 // Helper: Check if user has company-wide HR management scope
 const checkIsHRUser = (user) => {
@@ -228,6 +229,10 @@ const createEmployee = async (req, res) => {
       bankAccountNo: bankAccountNo || '',
       bankAccountName: bankAccountName || '',
       permissions: req.user.role === 'admin' ? (permissions || []) : [],
+    });
+
+    await ensureUserQRCode(employee).catch((err) => {
+      console.warn('Could not pre-generate QR code for employee:', err.message);
     });
 
     // Sync Department.managerId if employee is created as a department manager
