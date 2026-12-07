@@ -281,12 +281,66 @@ const checkCompanyScope = (user) => {
   return { isHR, isAccounting };
 };
 
+// Xác thực bằng chứng Active Liveness (chống ảnh tĩnh / ảnh điện thoại ở tầng API)
+const validateActiveLivenessProof = (proof) => {
+  if (!proof || typeof proof !== 'object' || proof.verified !== true) {
+    return {
+      valid: false,
+      message:
+        'Chưa vượt qua bước xác thực thực thể sống (Active Liveness)! Vui lòng dùng khuôn mặt thật và thực hiện đúng thao tác chống giả mạo trước camera.',
+    };
+  }
+
+  const allowedTypes = ['blink', 'head_turn', 'mouth_open'];
+  if (!allowedTypes.includes(proof.challengeType)) {
+    return { valid: false, message: 'Loại thử thách chống giả mạo (Active Liveness) không hợp lệ.' };
+  }
+
+  const frames = Number(proof.framesAnalyzed || 0);
+  const duration = Number(proof.durationMs || 0);
+  if (frames < 3 || duration < 150 || duration > 15000) {
+    return {
+      valid: false,
+      message: 'Dữ liệu kiểm tra thực thể sống không hợp lệ (nghi vấn ảnh tĩnh / giả mạo request). Vui lòng thử lại.',
+    };
+  }
+
+  if (proof.challengeType === 'blink') {
+    const earDrop = Number(proof.earDrop || 0);
+    const minEar = Number(proof.minEar || 1);
+    if (earDrop < 0.032 && minEar > 0.215) {
+      return {
+        valid: false,
+        message: 'Phát hiện nghi vấn giả mạo! Không ghi nhận phản xạ nháy mắt sinh học hợp lệ.',
+      };
+    }
+  } else if (proof.challengeType === 'head_turn') {
+    const yawDelta = Number(proof.yawDelta || 0);
+    if (yawDelta < 0.17) {
+      return {
+        valid: false,
+        message: 'Phát hiện nghi vấn giả mạo (ảnh 2D)! Không ghi nhận góc xoay khuôn mặt 3D hợp lệ.',
+      };
+    }
+  } else if (proof.challengeType === 'mouth_open') {
+    const marDelta = Number(proof.marDelta || 0);
+    if (marDelta < 0.105) {
+      return {
+        valid: false,
+        message: 'Phát hiện nghi vấn giả mạo! Không ghi nhận chuyển động cơ miệng tự nhiên.',
+      };
+    }
+  }
+
+  return { valid: true };
+};
+
 // @desc    Check-in
 // @route   POST /api/attendance/check-in
 const checkIn = async (req, res) => {
   const tBackendStart = performance.now();
   try {
-    const { method, image, qrData, location } = req.body;
+    const { method, image, fullFrameImage, challengeFrameImage, livenessProof, qrData, location } = req.body;
     let analyzeData = {};
     const stageTimings = {};
 
@@ -313,6 +367,12 @@ const checkIn = async (req, res) => {
       if (!image) {
         return res.status(400).json({ message: 'Dữ liệu khuôn mặt không hợp lệ.' });
       }
+      if (livenessProof) {
+        const livenessCheck = validateActiveLivenessProof(livenessProof);
+        if (!livenessCheck.valid) {
+          return res.status(403).json({ message: livenessCheck.message, antiSpoofBlocked: true });
+        }
+      }
       if (!user.faceEmbedding || user.faceEmbedding.length === 0) {
         return res.status(400).json({ message: 'Bạn chưa đăng ký khuôn mặt. Vui lòng đăng ký trước khi chấm công.' });
       }
@@ -327,6 +387,8 @@ const checkIn = async (req, res) => {
       try {
         const response = await axios.post('http://127.0.0.1:8000/represent', {
           image_base64: image,
+          full_image_base64: fullFrameImage || null,
+          challenge_image_base64: challengeFrameImage || null,
           analyze: true
         });
         stageTimings.backend_to_fastapi_roundtrip_ms = Number((performance.now() - tDeepFaceStart).toFixed(2));
@@ -344,7 +406,8 @@ const checkIn = async (req, res) => {
       } catch (err) {
         stageTimings.backend_to_fastapi_roundtrip_ms = Number((performance.now() - tDeepFaceStart).toFixed(2));
         console.error(`[DeepFace CheckIn] Error after ${stageTimings.backend_to_fastapi_roundtrip_ms}ms:`, err.response?.data || err.message);
-        return res.status(400).json({
+        const statusCode = err.response?.status === 403 ? 403 : 400;
+        return res.status(statusCode).json({
           message: getDeepFaceErrorMessage(err, 'Không nhận diện được khuôn mặt. Vui lòng đảm bảo ánh sáng đủ và nhìn thẳng vào camera.')
         });
       }
@@ -466,7 +529,7 @@ const checkIn = async (req, res) => {
 const checkOut = async (req, res) => {
   const tBackendStart = performance.now();
   try {
-    const { method, image, qrData, location } = req.body;
+    const { method, image, fullFrameImage, challengeFrameImage, livenessProof, qrData, location } = req.body;
     const stageTimings = {};
 
     const tDbUserStart = performance.now();
@@ -491,6 +554,12 @@ const checkOut = async (req, res) => {
 
     if (method === 'face') {
       if (!image) return res.status(400).json({ message: 'Dữ liệu khuôn mặt không hợp lệ.' });
+      if (livenessProof) {
+        const livenessCheck = validateActiveLivenessProof(livenessProof);
+        if (!livenessCheck.valid) {
+          return res.status(403).json({ message: livenessCheck.message, antiSpoofBlocked: true });
+        }
+      }
       if (!user.faceEmbedding || user.faceEmbedding.length === 0) return res.status(400).json({ message: 'Bạn chưa đăng ký khuôn mặt.' });
 
       stageTimings.payload_kb = Number((Buffer.byteLength(image, 'utf8') / 1024).toFixed(2));
@@ -501,6 +570,8 @@ const checkOut = async (req, res) => {
       try {
         const response = await axios.post('http://127.0.0.1:8000/represent', {
           image_base64: image,
+          full_image_base64: fullFrameImage || null,
+          challenge_image_base64: challengeFrameImage || null,
           analyze: true
         });
         stageTimings.backend_to_fastapi_roundtrip_ms = Number((performance.now() - tDeepFaceStart).toFixed(2));
@@ -514,7 +585,8 @@ const checkOut = async (req, res) => {
         if (response.data.antispoof_score !== undefined) stageTimings.antispoof_score = response.data.antispoof_score;
       } catch (err) {
         stageTimings.backend_to_fastapi_roundtrip_ms = Number((performance.now() - tDeepFaceStart).toFixed(2));
-        return res.status(400).json({ message: getDeepFaceErrorMessage(err, 'Không nhận diện được khuôn mặt.') });
+        const statusCode = err.response?.status === 403 ? 403 : 400;
+        return res.status(statusCode).json({ message: getDeepFaceErrorMessage(err, 'Không nhận diện được khuôn mặt.') });
       }
 
       const tVerifyStart = performance.now();

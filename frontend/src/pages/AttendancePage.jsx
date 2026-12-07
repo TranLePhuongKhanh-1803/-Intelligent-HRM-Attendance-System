@@ -123,6 +123,60 @@ const createFaceCropBase64 = (videoElement, detection, quality = 0.9) => {
   return canvas.toDataURL('image/jpeg', quality);
 };
 
+// Capture full uncropped camera frame (640x480) so Server MiniFASNet sees phone bezels, hands & screen reflections
+const captureFullFrameBase64 = (videoElement, quality = 0.88) => {
+  if (!videoElement?.videoWidth || !videoElement?.videoHeight) return null;
+  const targetWidth = Math.min(640, videoElement.videoWidth);
+  const scale = targetWidth / videoElement.videoWidth;
+  const targetHeight = Math.round(videoElement.videoHeight * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(videoElement, 0, 0, targetWidth, targetHeight);
+  return canvas.toDataURL('image/jpeg', quality);
+};
+
+// Draw current video frame onto a compact reusable offscreen canvas (240x180) so face-api.js runs 5-7x faster without stuttering the live <video>
+const drawToFastCanvas = (videoElement, targetCanvas) => {
+  if (!videoElement?.videoWidth || !videoElement?.videoHeight) return null;
+  const w = 240;
+  const h = Math.max(120, Math.round((videoElement.videoHeight / videoElement.videoWidth) * w));
+  if (targetCanvas.width !== w || targetCanvas.height !== h) {
+    targetCanvas.width = w;
+    targetCanvas.height = h;
+  }
+  const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(videoElement, 0, 0, w, h);
+  return targetCanvas;
+};
+
+// Map detection box from fast 240x180 canvas coordinates back to full video resolution for crisp 320x320 face crop
+const scaleDetectionToVideo = (detection, fastCanvas, videoElement) => {
+  const box = detection?.detection?.box || detection?.box;
+  if (!box || !fastCanvas?.width || !fastCanvas?.height || !videoElement?.videoWidth) return detection;
+  const sx = videoElement.videoWidth / fastCanvas.width;
+  const sy = videoElement.videoHeight / fastCanvas.height;
+  return {
+    ...detection,
+    box: {
+      x: box.x * sx,
+      y: box.y * sy,
+      width: box.width * sx,
+      height: box.height * sy,
+    },
+    detection: {
+      ...detection.detection,
+      box: {
+        x: box.x * sx,
+        y: box.y * sy,
+        width: box.width * sx,
+        height: box.height * sy,
+      },
+    },
+  };
+};
+
 const AttendancePage = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -160,9 +214,20 @@ const AttendancePage = () => {
   const [qrScannerActive, setQrScannerActive] = useState(false);
   const [showMyQrModal, setShowMyQrModal] = useState(false);
 
+  // Active Liveness UI state (live prompt & progress on camera viewport)
+  const [livenessUI, setLivenessUI] = useState({
+    active: false,
+    prompt: '',
+    phase: '', // 'baseline' | 'challenge' | 'return' | 'passed' | 'failed'
+    progress: 0,
+  });
+
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
+  const fastCanvasRef = useRef(null);
+  const faceApiRef = useRef(null);
+  const livenessAbortRef = useRef(false);
   const qrScannerRef = useRef(null);
   const qrScanLockRef = useRef(false);
   const qrFileInputRef = useRef(null);
@@ -355,6 +420,7 @@ const AttendancePage = () => {
 
   const loadFaceModels = async () => {
     try {
+      if (faceApiRef.current && modelsLoaded) return faceApiRef.current;
       const t0 = performance.now();
       const faceapi = await import('face-api.js');
       const MODEL_URL = '/models';
@@ -362,8 +428,18 @@ const AttendancePage = () => {
         faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
         faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
       ]);
+      // Pre-warm WebGL shaders on a tiny dummy canvas so clicking Check-in never freezes!
+      try {
+        const warmCanvas = document.createElement('canvas');
+        warmCanvas.width = 160;
+        warmCanvas.height = 120;
+        await faceapi.detectSingleFace(warmCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45 })).withFaceLandmarks();
+      } catch {
+        // ignore warm-up miss
+      }
+      faceApiRef.current = faceapi;
       setModelsLoaded(true);
-      console.info(`[Attendance Timing] Stage 5a - face-api.js models loaded in ${(performance.now() - t0).toFixed(1)} ms`);
+      console.info(`[Attendance Timing] Stage 5a - face-api.js loaded & warmed in ${(performance.now() - t0).toFixed(1)} ms`);
       return faceapi;
     } catch (err) {
       console.warn('[Attendance Timing] Warning loading face-api.js models, fallback to full frame:', err);
@@ -394,6 +470,8 @@ const AttendancePage = () => {
   };
 
   const stopCamera = () => {
+    livenessAbortRef.current = true;
+    setLivenessUI({ active: false, prompt: '', phase: '', progress: 0 });
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => track.stop());
       streamRef.current = null;
@@ -590,11 +668,11 @@ const AttendancePage = () => {
     }
   };
 
-  // Face capture and DeepFace backend verification
+  // Face capture (fast 1-tap pre-check on 240x180 canvas + full 640x480 frame sent to Server MiniFASNet & Facenet512)
   const captureFace = async () => {
     if (!videoRef.current || processing) return;
     setProcessing(true);
-    setStatus({ type: '', message: 'Đang trích xuất vector khuôn mặt & đối soát qua DeepFace AI...' });
+    setStatus({ type: '', message: 'Đang xác thực chống giả mạo MiniFASNet & đối soát Face ID 512-D...' });
 
     const tPipelineStart = performance.now();
     try {
@@ -605,57 +683,67 @@ const AttendancePage = () => {
         return;
       }
 
-      // Stage 5: face-api.js face detection & liveness pre-check + synchronized 320x320 crop
-      let base64Image = null;
-      let tFaceApiMs = 0;
-      const tStage5Start = performance.now();
-      try {
-        const faceapi = await import('face-api.js');
-        if (!modelsLoaded) {
-          const loaded = await loadFaceModels();
-          if (!loaded) {
-            setStatus({ type: 'error', message: 'Mô hình nhận diện khuôn mặt (face-api.js) chưa tải xong. Vui lòng chờ giây lát và thử lại.' });
-            setProcessing(false);
-            return;
-          }
-        }
-        const detection = await faceapi.detectSingleFace(video).withFaceLandmarks();
-        tFaceApiMs = performance.now() - tStage5Start;
-
-        if (!detection) {
-          setStatus({ type: 'error', message: 'Không phát hiện thấy khuôn mặt hợp lệ trong khung hình. Vui lòng nhìn thẳng vào camera và thử lại.' });
-          setProcessing(false);
-          return;
-        }
-
-        const faceBox = detection.detection.box;
-        const frameArea = video.videoWidth * video.videoHeight;
-        const faceArea = faceBox.width * faceBox.height;
-        if (!frameArea || faceArea / frameArea < 0.05) {
-          setStatus({ type: 'error', message: 'Khuôn mặt còn quá xa camera. Vui lòng tiến gần hơn.' });
-          setProcessing(false);
-          return;
-        }
-
-        // Stage 2: Frontend image processing, resize (320x320 face crop synchronized with registration), and encoding
-        const tStage2Start = performance.now();
-        base64Image = createFaceCropBase64(video, detection, 0.9);
-        const tEncodeMs = performance.now() - tStage2Start;
-        console.info(`[Attendance Timing] Stage 5 (face-api.js detect+liveness): ${tFaceApiMs.toFixed(1)} ms | Stage 2 (320x320 crop & encode): ${tEncodeMs.toFixed(1)} ms`);
-      } catch (faceApiErr) {
-        console.warn('[Attendance Timing] face-api.js liveness pre-check error:', faceApiErr);
-        setStatus({ type: 'error', message: 'Mô hình kiểm tra thực thể sống (liveness) đang khởi tạo hoặc gặp sự cố. Vui lòng đợi trong giây lát và thử lại.' });
+      // Fast single-frame face check on compact 240x180 canvas (zero lag)
+      const faceapi = faceApiRef.current || (await loadFaceModels());
+      if (!faceapi) {
+        setStatus({ type: 'error', message: 'Mô hình nhận diện khuôn mặt (face-api.js) chưa tải xong. Vui lòng chờ giây lát và thử lại.' });
         setProcessing(false);
         return;
       }
 
-      if (!base64Image) {
-        setStatus({ type: 'error', message: 'Không thể trích xuất vùng khuôn mặt chuẩn 320x320. Vui lòng giữ khuôn mặt ổn định trong khung hình và thử lại.' });
+      if (!fastCanvasRef.current) {
+        fastCanvasRef.current = document.createElement('canvas');
+      }
+      const fastCanvas = fastCanvasRef.current;
+      const frame = drawToFastCanvas(video, fastCanvas);
+      const detectOpts = new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45 });
+      const allFaces = await faceapi.detectAllFaces(frame, detectOpts).withFaceLandmarks();
+
+      if (!allFaces || allFaces.length === 0) {
+        setStatus({
+          type: 'error',
+          message: 'Không phát hiện thấy khuôn mặt rõ nét trong khung hình. Vui lòng nhìn thẳng vào camera và thử lại.',
+        });
+        setProcessing(false);
+        return;
+      }
+      if (allFaces.length > 1) {
+        setStatus({
+          type: 'error',
+          message: 'Phát hiện nhiều hơn 1 khuôn mặt trong khung hình. Vui lòng chỉ để một người chấm công.',
+        });
         setProcessing(false);
         return;
       }
 
-      // Stage 3: Request transmission from Frontend to Backend (kèm tọa độ GPS thực tế)
+      const det = allFaces[0];
+      const box = det.detection.box;
+      const frameArea = frame.width * frame.height;
+      const faceArea = box.width * box.height;
+      if (!frameArea || faceArea / frameArea < 0.04) {
+        setStatus({ type: 'error', message: 'Khuôn mặt còn quá xa camera. Vui lòng tiến gần hơn.' });
+        setProcessing(false);
+        return;
+      }
+      if (box.width / frame.width > 0.70 || box.height / frame.height > 0.82) {
+        setStatus({
+          type: 'error',
+          message: 'Khuôn mặt hoặc màn hình điện thoại để quá sát ống kính! Vui lòng giữ khoảng cách 35–60cm.',
+        });
+        setProcessing(false);
+        return;
+      }
+
+      const scaledDetection = scaleDetectionToVideo(det, frame, video);
+      const base64Image = createFaceCropBase64(video, scaledDetection, 0.9);
+      const fullFrameImage = captureFullFrameBase64(video, 0.88);
+      if (!base64Image || !fullFrameImage) {
+        setStatus({ type: 'error', message: 'Không thể trích xuất khung hình khuôn mặt. Vui lòng thử lại.' });
+        setProcessing(false);
+        return;
+      }
+
+      // Send both 320x320 crop and full uncropped 640x480 frame so Server MiniFASNet sees phone bezels/glare/context
       const endpoint = attendanceType === 'check-in' ? '/attendance/check-in' : '/attendance/check-out';
       const locationPayload =
         typeof gpsState.latitude === 'number' && typeof gpsState.longitude === 'number'
@@ -670,12 +758,12 @@ const AttendancePage = () => {
       const res = await api.post(endpoint, {
         method: 'face',
         image: base64Image,
+        fullFrameImage,
         location: locationPayload,
       });
       const tRoundtripMs = performance.now() - tReqStart;
 
-      // Stage 11: Frontend receiving result and rendering status
-      const tRenderStart = performance.now();
+      // Render result
       const finalMsg = res.data.message;
       const att = res.data.attendance;
       const timings = res.data.timings || {};
@@ -696,16 +784,13 @@ const AttendancePage = () => {
       }
       
       setStatus({ type: 'success', message: finalMsg });
-      const tRenderMs = performance.now() - tRenderStart;
-      const tTotalE2EMs = performance.now() - tPipelineStart;
       console.info(
-        `[Attendance Timing] Stage 3-10 HTTP Roundtrip: ${tRoundtripMs.toFixed(1)} ms | Stage 11 Render: ${tRenderMs.toFixed(1)} ms | Total E2E: ${tTotalE2EMs.toFixed(1)} ms`,
+        `[Attendance Timing] HTTP Roundtrip=${tRoundtripMs.toFixed(1)}ms | Total=${(performance.now() - tPipelineStart).toFixed(1)}ms`,
         res.data.timings || {}
       );
       fetchTodayStatus();
     } catch (err) {
-      const tFailMs = performance.now() - tPipelineStart;
-      console.warn(`[Attendance Timing] Failed after ${tFailMs.toFixed(1)} ms:`, err.response?.data?.message || err.message);
+      console.warn('[Attendance Timing] Failed:', err.response?.data?.message || err.message);
       setStatus({ 
         type: 'error', 
         message: err.response?.data?.message || 'Có sự cố khi kết nối tới server. Vui lòng thử lại.' 
@@ -891,6 +976,51 @@ const AttendancePage = () => {
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }} 
                 />
 
+                {/* Active Liveness Live Instruction Banner */}
+                {cameraActive && livenessUI.active && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '10px',
+                      left: '12px',
+                      right: '12px',
+                      zIndex: 6,
+                      background:
+                        livenessUI.phase === 'passed'
+                          ? 'rgba(16, 185, 129, 0.92)'
+                          : 'rgba(15, 23, 42, 0.88)',
+                      border: `1px solid ${livenessUI.phase === 'passed' ? '#34d399' : '#38bdf8'}`,
+                      borderRadius: '8px',
+                      padding: '8px 12px',
+                      color: '#ffffff',
+                      boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, textAlign: 'center', lineHeight: 1.35 }}>
+                      {livenessUI.prompt}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        height: '4px',
+                        borderRadius: '999px',
+                        background: 'rgba(255,255,255,0.2)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.min(100, Math.max(8, livenessUI.progress || 0))}%`,
+                          height: '100%',
+                          background: livenessUI.phase === 'passed' ? '#a7f3d0' : '#38bdf8',
+                          transition: 'width 0.15s ease',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Target Face Oval Frame */}
                 {cameraActive && (
                   <div 
@@ -901,10 +1031,11 @@ const AttendancePage = () => {
                       transform: 'translate(-50%, -50%)',
                       width: '210px',
                       height: '250px',
-                      border: '2px dashed #38bdf8',
+                      border: `2.5px ${livenessUI.phase === 'passed' ? 'solid #22c55e' : livenessUI.active ? 'solid #f59e0b' : 'dashed #38bdf8'}`,
                       borderRadius: '50% 50% 45% 45%',
                       pointerEvents: 'none',
-                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)'
+                      boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.45)',
+                      transition: 'border-color 0.2s ease'
                     }}
                   >
                     <div 
@@ -918,7 +1049,7 @@ const AttendancePage = () => {
                         fontWeight: 600
                       }}
                     >
-                      Giữ khuôn mặt trong khung
+                      {livenessUI.active ? 'Đang kiểm tra người thật (Active Liveness)...' : 'Giữ khuôn mặt trong khung'}
                     </div>
                   </div>
                 )}

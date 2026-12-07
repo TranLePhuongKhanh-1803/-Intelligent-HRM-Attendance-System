@@ -4,6 +4,7 @@ os.environ["TF_USE_LEGACY_KERAS"] = "1"
 from fastapi import FastAPI, HTTPException
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
+from typing import Optional
 from deepface import DeepFace
 from deepface.modules import modeling
 import base64
@@ -16,34 +17,129 @@ import threading
 
 _inference_lock = threading.Lock()
 _SUPPORTS_ANTISPOOF_ARG = "anti_spoofing" in inspect.signature(DeepFace.extract_faces).parameters
+_FASNET_READY = False
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _FASNET_READY
     t_warm_start = time.perf_counter()
-    print("[DeepFace Startup] Pre-warming models (mtcnn, Facenet512, Emotion)...")
+    print("[DeepFace Startup] Pre-warming models (mtcnn, Fasnet MiniFASNet, Facenet512, Emotion)...")
     try:
         modeling.build_model(task="face_detector", model_name="mtcnn")
         if _SUPPORTS_ANTISPOOF_ARG:
             try:
                 modeling.build_model(task="spoofing", model_name="Fasnet")
-            except Exception:
-                pass
+                _FASNET_READY = True
+                print("[DeepFace Startup] MiniFASNet (Fasnet) Anti-Spoofing ACTIVE!")
+            except Exception as fas_err:
+                _FASNET_READY = False
+                print(f"[DeepFace Startup] WARNING: MiniFASNet failed to load ({fas_err}). Install torch + torchvision + deepface>=0.0.93!")
+        else:
+            print("[DeepFace Startup] WARNING: DeepFace version does NOT support anti_spoofing! Upgrade to deepface>=0.0.93 + torch.")
         modeling.build_model(task="facial_recognition", model_name="Facenet512")
         modeling.build_model(task="facial_attribute", model_name="Emotion")
         # Dummy inference to initialize TensorFlow computation graph
         dummy_face = np.zeros((160, 160, 3), dtype=np.uint8)
         DeepFace.represent(img_path=dummy_face, model_name="Facenet512", enforce_detection=False, detector_backend="skip")
         t_warm_ms = (time.perf_counter() - t_warm_start) * 1000
-        print(f"[DeepFace Startup] All models pre-warmed and ready in {t_warm_ms:.1f} ms")
+        print(f"[DeepFace Startup] All models pre-warmed and ready in {t_warm_ms:.1f} ms | fasnet_ready={_FASNET_READY}")
     except Exception as warm_err:
         print(f"[DeepFace Startup] Warning during warmup: {warm_err}")
     yield
 
 app = FastAPI(title="DeepFace Microservice", lifespan=lifespan)
 
+
+@app.get("/health")
+def health_check():
+    return {
+        "status": "ok",
+        "anti_spoofing_supported": _SUPPORTS_ANTISPOOF_ARG,
+        "fasnet_ready": _FASNET_READY,
+    }
+
 class RepresentRequest(BaseModel):
     image_base64: str
+    full_image_base64: Optional[str] = None
+    challenge_image_base64: Optional[str] = None
     analyze: bool = False
+
+
+def verify_temporal_and_screen_spoof(full_img, challenge_img):
+    """
+    Secondary server-side anti-spoofing (pure OpenCV + NumPy, works even when Fasnet/torch is absent):
+    1. Temporal motion check between full_img (neutral) and challenge_img (peak active liveness).
+    2. Phone-screen rectangular bezel framing detector around the central face region.
+    """
+    if full_img is None:
+        return
+
+    # 1. Temporal check: reject identical/frozen static frames
+    if challenge_img is not None and challenge_img.shape == full_img.shape:
+        h, w = full_img.shape[:2]
+        roi1 = cv2.cvtColor(full_img[int(h * 0.15):int(h * 0.85), int(w * 0.20):int(w * 0.80)], cv2.COLOR_BGR2GRAY)
+        roi2 = cv2.cvtColor(challenge_img[int(h * 0.15):int(h * 0.85), int(w * 0.20):int(w * 0.80)], cv2.COLOR_BGR2GRAY)
+        mean_diff = float(np.mean(cv2.absdiff(roi1, roi2)))
+        print(f"[TemporalLiveness] mean_pixel_diff={mean_diff:.2f}")
+        if mean_diff < 1.8:
+            raise HTTPException(
+                status_code=403,
+                detail="Phát hiện gian lận ảnh tĩnh! Khung hình xác thực không có biến đổi sinh học tự nhiên."
+            )
+
+    # 2. Phone/tablet rectangular screen bezel detector around the center frame
+    try:
+        h, w = full_img.shape[:2]
+        gray = cv2.cvtColor(full_img, cv2.COLOR_BGR2GRAY)
+        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+        edges = cv2.Canny(blurred, 55, 150)
+        lines = cv2.HoughLinesP(
+            edges,
+            rho=1,
+            theta=np.pi / 180,
+            threshold=80,
+            minLineLength=int(min(w, h) * 0.28),
+            maxLineGap=14,
+        )
+        if lines is not None:
+            has_left = False
+            has_right = False
+            has_top = False
+            has_bottom = False
+            for line in lines[:, 0]:
+                x1, y1, x2, y2 = int(line[0]), int(line[1]), int(line[2]), int(line[3])
+                dx = abs(x2 - x1)
+                dy = abs(y2 - y1)
+                length = np.hypot(dx, dy)
+                if length < min(w, h) * 0.28:
+                    continue
+                # Near-vertical bezel line inside inner margins (not far background wall edges)
+                if dy > dx * 5:
+                    avg_x = (x1 + x2) / 2.0
+                    if 0.04 * w <= avg_x <= 0.36 * w:
+                        has_left = True
+                    elif 0.64 * w <= avg_x <= 0.96 * w:
+                        has_right = True
+                # Near-horizontal bezel line inside inner margins
+                elif dx > dy * 5:
+                    avg_y = (y1 + y2) / 2.0
+                    if 0.03 * h <= avg_y <= 0.28 * h:
+                        has_top = True
+                    elif 0.72 * h <= avg_y <= 0.97 * h:
+                        has_bottom = True
+
+            sides_framed = int(has_left) + int(has_right) + int(has_top) + int(has_bottom)
+            # Only flag when ALL 4 rectangular sides of a phone/tablet screen box clearly frame the face
+            if sides_framed == 4:
+                print(f"[ScreenBezelDetector] REJECTED: 4-side rectangular screen frame detected around face")
+                raise HTTPException(
+                    status_code=403,
+                    detail="Phát hiện khung viền màn hình điện thoại / máy tính bảng trước camera! Vui lòng chấm công bằng khuôn mặt thật."
+                )
+    except HTTPException:
+        raise
+    except Exception as bezel_err:
+        print(f"[ScreenBezelDetector] Warning: {bezel_err}")
 
 def base64_to_cv2(base64_string):
     # Remove prefix data:image/jpeg;base64, etc if present
@@ -168,16 +264,29 @@ def represent(request: RepresentRequest):
         if not request.image_base64:
             raise HTTPException(status_code=400, detail="Missing image_base64 parameter")
 
-        # Stage 7: Decode image
+        # Stage 7: Decode image (+ optional uncropped full frame & challenge frame for strict anti-spoofing)
         t_decode_start = time.perf_counter()
         img = base64_to_cv2(request.image_base64)
+        full_img = base64_to_cv2(request.full_image_base64) if request.full_image_base64 else None
+        challenge_img = base64_to_cv2(request.challenge_image_base64) if request.challenge_image_base64 else None
         t_decode_ms = (time.perf_counter() - t_decode_start) * 1000
         if img is None:
             raise HTTPException(status_code=400, detail="Invalid base64 image")
 
         # Stage 6 & 8: Thread-safe inference lock for TensorFlow/MTCNN/MiniFASNet/Facenet512
         with _inference_lock:
-            face_bgr, t_detect_ms, antispoof_score = extract_and_verify_face(img)
+            # First run temporal & full-frame screen-bezel checks on full frame, then downscale slightly (max 420px wide) for fast MTCNN+MiniFASNet while preserving full scene/bezel context
+            if full_img is not None:
+                verify_temporal_and_screen_spoof(full_img, challenge_img)
+                fh, fw = full_img.shape[:2]
+                if fw > 420:
+                    scale = 420.0 / fw
+                    mtcnn_img = cv2.resize(full_img, (420, int(fh * scale)), interpolation=cv2.INTER_AREA)
+                else:
+                    mtcnn_img = full_img
+                face_bgr, t_detect_ms, antispoof_score = extract_and_verify_face(mtcnn_img)
+            else:
+                face_bgr, t_detect_ms, antispoof_score = extract_and_verify_face(img)
 
             # Stage 8b: Facenet512 embedding generation
             t_rep_start = time.perf_counter()
