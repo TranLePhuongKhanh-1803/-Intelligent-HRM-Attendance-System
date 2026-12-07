@@ -53,6 +53,7 @@ const EmployeeManagement = () => {
   const deptName = typeof user?.department === 'object' ? user?.department?.name : user?.department;
   const isSuperAdmin = user?.role === 'admin';
   const isHR = (user?.role === 'manager' && (deptName === 'HR' || deptName?.toLowerCase()?.includes('hr') || deptName?.toLowerCase()?.includes('nhân sự'))) || user?.permissions?.includes('manage_hr');
+  const isRestrictedManager = !isSuperAdmin && !isHR;
   const isRbacView = isSuperAdmin || searchParams.get('tab') === 'rbac';
   const isFaceIdView = searchParams.get('tab') === 'faceid';
 
@@ -470,8 +471,8 @@ const EmployeeManagement = () => {
     return recruitments.filter(r => r.status === recruitmentFilterStatus);
   }, [recruitments, recruitmentFilterStatus]);
 
-  // Table Columns: Employees
-  const columns = [
+  // Table Columns: Employees (Restricted 5-column privacy view for non-HR Line Managers)
+  const fullColumns = [
     {
       header: 'Nhân viên & Mã NV',
       key: 'name',
@@ -743,6 +744,122 @@ const EmployeeManagement = () => {
       }
     }
   ];
+
+  const restrictedManagerColumns = [
+    fullColumns[0], // Nhân viên & Mã NV
+    {
+      ...fullColumns[1],
+      header: 'Liên hệ',
+    },
+    {
+      header: 'Chức vụ',
+      key: 'position',
+      render: (emp) => {
+        const posLabel =
+          (typeof emp.position === 'object' && emp.position?.name)
+            ? emp.position.name
+            : (emp.role === 'manager' ? 'Trưởng phòng' : emp.role === 'admin' ? 'Quản trị viên' : resolvePositionText(emp));
+        return (
+          <span
+            style={{
+              fontSize: '12.5px',
+              fontWeight: emp.role === 'manager' ? 600 : 500,
+              color: emp.role === 'manager' ? 'var(--brand-primary)' : 'var(--text-primary)',
+            }}
+          >
+            {posLabel}
+          </span>
+        );
+      },
+    },
+    {
+      header: 'Trạng thái',
+      key: 'isActive',
+      render: (emp) => (
+        <div>
+          {emp.isActive !== false ? (
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '11px',
+              fontWeight: 600,
+              padding: '2px 8px',
+              borderRadius: '4px',
+              background: 'rgba(34, 197, 94, 0.12)',
+              color: '#4ade80',
+              border: '1px solid rgba(34, 197, 94, 0.25)'
+            }}>
+              <LuCheck size={12} />
+              Hoạt động
+            </span>
+          ) : (
+            <span style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              fontSize: '11px',
+              fontWeight: 600,
+              padding: '2px 8px',
+              borderRadius: '4px',
+              background: 'rgba(239, 68, 68, 0.12)',
+              color: '#f87171',
+              border: '1px solid rgba(239, 68, 68, 0.25)'
+            }}>
+              <LuLock size={12} />
+              Đã khóa
+            </span>
+          )}
+        </div>
+      )
+    },
+    {
+      header: 'Face ID',
+      key: 'hasFaceData',
+      render: (emp) => (
+        <div>
+          {emp.hasFaceData ? (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '11px',
+                fontWeight: 600,
+                padding: '2px 8px',
+                borderRadius: '4px',
+                background: 'var(--status-success-bg)',
+                color: 'var(--status-success-text)',
+                border: '1px solid var(--status-success-border)',
+              }}
+            >
+              <LuBadgeCheck size={13} />
+              <span>Đã đăng ký</span>
+            </span>
+          ) : (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                fontSize: '11px',
+                fontWeight: 500,
+                padding: '2px 8px',
+                borderRadius: '4px',
+                background: 'var(--bg-elevated)',
+                color: 'var(--text-muted)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              Chưa đăng ký
+            </span>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  const columns = isRestrictedManager ? restrictedManagerColumns : fullColumns;
 
   // Table Columns: Rewards (UC-24)
   const rewardColumns = [

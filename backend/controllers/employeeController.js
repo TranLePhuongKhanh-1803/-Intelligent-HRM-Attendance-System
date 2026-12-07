@@ -5,7 +5,7 @@ const Department = require('../models/Department');
 const { generateNextEmployeeCode, buildFallbackEmployeeCode, ensureStandardizedEmployeeCodes } = require('../utils/employeeCodeUtils');
 const { ensureUserQRCode } = require('../utils/qrUtils');
 
-// Helper: Check if user has company-wide HR management scope
+// Helper: Check if user has company-wide HR management scope (Super Admin or HR Manager / manage_hr)
 const checkIsHRUser = (user) => {
   if (!user) return false;
   if (user.role === 'admin') return true;
@@ -18,6 +18,37 @@ const checkIsHRUser = (user) => {
     lower.includes('nhân sự') ||
     lower.includes('human resource')
   );
+};
+
+// Data Minimization / Least Privilege: Non-HR Line Managers only receive basic directory fields (no salary, contract, bank, address, QR secrets)
+const serializeEmployeeForViewer = (userDoc, contract, isFullAccess) => {
+  const u = typeof userDoc.toObject === 'function' ? userDoc.toObject() : { ...userDoc };
+  const employeeCode = u.employeeCode || buildFallbackEmployeeCode(u);
+  const hasFaceData = Boolean(u.faceEmbedding && u.faceEmbedding.length > 0);
+
+  if (!isFullAccess) {
+    return {
+      _id: u._id,
+      name: u.name,
+      employeeCode,
+      email: u.email,
+      phone: u.phone || '',
+      role: u.role,
+      department: u.department,
+      position: u.position,
+      avatar: u.avatar || '',
+      isActive: u.isActive,
+      hasFaceData,
+    };
+  }
+
+  u.employeeCode = employeeCode;
+  u.hasFaceData = hasFaceData;
+  u.contract = contract || null;
+  delete u.faceEmbedding;
+  delete u.qrToken;
+  delete u.qrCode;
+  return u;
 };
 
 // @desc    Get all employees
@@ -72,28 +103,25 @@ const getEmployees = async (req, res) => {
       .skip((page - 1) * limit)
       .limit(Number(limit));
 
-    const userIds = users.map(u => u._id);
-    const activeContracts = await Contract.find({
-      user: { $in: userIds },
-      status: 'Active'
-    }).sort({ startDate: -1 });
-
     const contractMap = new Map();
-    activeContracts.forEach(c => {
-      if (!contractMap.has(c.user.toString())) {
-        contractMap.set(c.user.toString(), c);
-      }
-    });
+    if (isHR) {
+      const userIds = users.map(u => u._id);
+      const activeContracts = await Contract.find({
+        user: { $in: userIds },
+        status: 'Active'
+      }).sort({ startDate: -1 });
 
-    // Map to add hasFaceData flag and remove the heavy embedding array from memory transfer
-    const employees = users.map(user => {
-      const u = user.toObject();
-      u.employeeCode = u.employeeCode || buildFallbackEmployeeCode(u);
-      u.hasFaceData = u.faceEmbedding && u.faceEmbedding.length > 0;
-      u.contract = contractMap.get(u._id.toString()) || null;
-      delete u.faceEmbedding;
-      return u;
-    });
+      activeContracts.forEach(c => {
+        if (!contractMap.has(c.user.toString())) {
+          contractMap.set(c.user.toString(), c);
+        }
+      });
+    }
+
+    // Apply Least-Privilege projection: full HR fields for Admin/HR; safe directory fields only for other department Managers
+    const employees = users.map(user =>
+      serializeEmployeeForViewer(user, contractMap.get(user._id.toString()) || null, isHR)
+    );
 
     res.json({
       employees,
@@ -127,14 +155,12 @@ const getEmployee = async (req, res) => {
         return res.status(403).json({ message: 'Bạn chỉ được phép xem hồ sơ nhân sự thuộc phòng ban của mình.' });
       }
     }
-    const employee = user.toObject();
-    employee.employeeCode = employee.employeeCode || buildFallbackEmployeeCode(employee);
-    employee.hasFaceData = employee.faceEmbedding && employee.faceEmbedding.length > 0;
-    
-    const activeContract = await Contract.findOne({ user: user._id, status: 'Active' }).sort({ startDate: -1 });
-    employee.contract = activeContract || null;
-    delete employee.faceEmbedding;
-    
+
+    const activeContract = isHR
+      ? await Contract.findOne({ user: user._id, status: 'Active' }).sort({ startDate: -1 })
+      : null;
+
+    const employee = serializeEmployeeForViewer(user, activeContract, isHR);
     res.json(employee);
   } catch (error) {
     res.status(500).json({ message: 'Lỗi server: ' + error.message });
